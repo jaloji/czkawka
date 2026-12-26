@@ -1,7 +1,37 @@
-import { ExcludedPathsModel, IncludedPathsModel } from "common.slint";
+import { ChangedRows, ExcludedPathsModel, IncludedPathsModel, ScopeState, SettingsSection, ToolOwnScope, ToolVisibilityModel } from "common.slint";
 
 export global Settings {
     in-out property <int> settings_preset_idx: 0;
+    in-out property <int> settings_preset_committed_idx: 0;
+    in-out property <bool> preset_dirty: false;
+    in-out property <ChangedRows> changed;
+    in-out property <SettingsSection> settings_section: SettingsSection.General;
+    in-out property <[ScopeState]> scope_states: [ScopeState.Linked, ScopeState.Linked, ScopeState.Linked, ScopeState.Linked, ScopeState.Linked, ScopeState.Linked];
+    in-out property <bool> scope_differs_from_default: false;
+    in-out property <[ToolOwnScope]> tools_with_own: [];
+    in-out property <[bool]> scope_applicable: [true, true, true, true, true, true];
+    in-out property <string> preset_excluded_items;
+    in-out property <string> preset_allowed_extensions;
+    in-out property <string> preset_excluded_extensions;
+    in-out property <string> preset_minimum_file_size;
+    in-out property <string> preset_maximum_file_size;
+    in-out property <string> scope_status_text;
+    in-out property <[string]> folder_set_names: [];
+    in-out property <int> scope_folder_set_idx: 0;
+    in-out property <int> preset_folder_set_idx: 0;
+    in-out property <string> preset_folder_set_name;
+    in-out property <string> scope_folder_set_name;
+    in-out property <string> default_folder_set_name;
+    in-out property <bool> scope_set_own: false;
+    in-out property <string> preset_folder_set_copy_name;
+    in-out property <bool> preset_folder_set_is_default: true;
+    in-out property <string> folder_set_delete_text;
+    in-out property <string> preset_included_text;
+    in-out property <string> preset_excluded_text;
+    in-out property <string> scope_included_text;
+    in-out property <string> scope_excluded_text;
+    in-out property <[bool]> preset_differs_from_factory: [false, false, false, false, false, false];
+    in-out property <int> default_preset_idx: 0;
     in-out property <[string]> settings_presets: ["Preset 1", "Preset 2"];
 
     in-out property <[string]> languages_list: ["English", "Polski (Polish)", "Français (French)", "Italiano (Italian)", "Русский (Russian)", "український (Ukrainian)", "한국어 (Korean)", "Česky (Czech)", "Deutsch (German)", "日本語 (Japanese)", "Português (Portuguese)", "Português Brasileiro (Brazilian Portuguese)", "简体中文 (Simplified Chinese)", "繁體中文 (Traditional Chinese)", "Español (Spanish)", "Norsk (Norwegian)", "Svenska (Swedish)", "العربية (Arabic)", "Български (Bulgarian)", "Ελληνικά (Greek)", "Nederlands (Dutch)", "Română (Romanian)", "Türkçe (Turkish)", "فارسی (Persian)", "हिंदी (Hindi)", "Bahasa Indonesia (Indonesian)", "Tiếng Việt (Vietnamese)"];
@@ -16,9 +46,11 @@ export global Settings {
     // Settings
     in-out property <bool> dark_theme: true;
     in-out property <bool> show_only_icons: false;
+    in-out property <[ToolVisibilityModel]> tools_visibility: [];
+    in-out property <int> visible_tools_count: 0;
     in-out property <bool> load_windows_size_at_startup: true;
     in-out property <bool> load_tabs_sizes_at_startup: true;
-    in-out property <bool> limit_messages_lines: true;
+    in-out property <bool> fill_column_widths: true;
     in-out property <float> manual_application_scale: 1.0;
     in-out property <bool> use_manual_application_scale: false;
     in-out property <string> excluded_items: "Excluded items";
@@ -121,13 +153,11 @@ export global Settings {
     in-out property <float> similar_videos_subclip_min_match_min: 0.2;
 
     in-out property <[string]> similar_videos_visual_preset_names: ["Custom", "Near-identical", "Similar", "Movies (long skip)"];
-    in-out property <string> similar_videos_visual_preset_value: "Custom";
     in-out property <int> similar_videos_visual_preset_index: 0;
 
     // Audio fingerprint sub-mode
     in-out property <bool> similar_videos_audio_check_content: false;
     in-out property <[string]> similar_videos_audio_preset_names: ["Custom", "Identical videos", "Clip in longer video", "Similar content"];
-    in-out property <string> similar_videos_audio_preset_value: "Custom";
     in-out property <int> similar_videos_audio_preset_index: 0;
     in-out property <float> similar_videos_audio_similarity_percent: 80.0;
     in-out property <float> similar_videos_audio_similarity_percent_min: 0.0;
@@ -253,6 +283,8 @@ export global Settings {
     in-out property <bool> popup_reencode_video_limit_video_size: false;
     in-out property <string> popup_reencode_video_max_width: "1920";
     in-out property <string> popup_reencode_video_max_height: "1920";
+    in-out property <bool> popup_reencode_video_limit_fps: false;
+    in-out property <string> popup_reencode_video_max_fps: "60";
 
     // Crop video popup settings
     in-out property <bool> popup_crop_video_overwrite_files: false;
@@ -288,35 +320,67 @@ export global Settings {
 
     out property <length> path_px: 350px;
     out property <length> name_px: 100px;
-    out property <length> mod_px: 125px;
-    out property <length> size_px: 75px;
+    out property <length> mod_px: 160px;
+    out property <length> size_px: 95px;
 
     in-out property <[string]> duplicates_column_name: ["Selection", "Size", "File Name", "Path", "Modification Date"];
     in-out property <[length]> duplicates_column_size: [35px, size_px, name_px, path_px, mod_px];
+    in-out property <[length]> duplicates_column_weights: [35px, size_px, name_px, path_px, mod_px];
+    in-out property <[bool]> duplicates_column_locked: [false, true, false, false, true];
     in-out property <[string]> empty_folders_column_name: ["Selection", "Folder Name", "Path", "Modification Date"];
     in-out property <[length]> empty_folders_column_size: [35px, name_px, path_px, mod_px];
+    in-out property <[length]> empty_folders_column_weights: [35px, name_px, path_px, mod_px];
+    in-out property <[bool]> empty_folders_column_locked: [false, false, false, true];
     in-out property <[string]> big_files_column_name: ["Selection", "Size", "File Name", "Path", "Modification Date"];
     in-out property <[length]> big_files_column_size: [35px, size_px, name_px, path_px, mod_px];
+    in-out property <[length]> big_files_column_weights: [35px, size_px, name_px, path_px, mod_px];
+    in-out property <[bool]> big_files_column_locked: [false, true, false, false, true];
     in-out property <[string]> empty_files_column_name: ["Selection", "File Name", "Path", "Modification Date"];
     in-out property <[length]> empty_files_column_size: [35px, name_px, path_px, mod_px];
+    in-out property <[length]> empty_files_column_weights: [35px, name_px, path_px, mod_px];
+    in-out property <[bool]> empty_files_column_locked: [false, true, false, false, true];
     in-out property <[string]> temporary_files_column_name: ["Selection", "Size", "File Name", "Path", "Modification Date"];
     in-out property <[length]> temporary_files_column_size: [35px, size_px, name_px, path_px, mod_px];
+    in-out property <[length]> temporary_files_column_weights: [35px, size_px, name_px, path_px, mod_px];
+    in-out property <[bool]> temporary_files_column_locked: [false, true, false, false, true];
     in-out property <[string]> similar_images_column_name: ["Selection", "Similarity", "Size", "Dimensions", "File Name", "Path", "Modification Date"];
     in-out property <[length]> similar_images_column_size: [35px, 80px, 80px, 80px, name_px, path_px, mod_px];
+    in-out property <[length]> similar_images_column_weights: [35px, 80px, 80px, 80px, name_px, path_px, mod_px];
+    in-out property <[bool]> similar_images_column_locked: [false, false, false, false, false, false, true];
     in-out property <[string]> similar_videos_column_name: ["Selection", "Size", "File Name", "Path", "Dimensions", "Duration", "Bitrate", "Fps", "Codec", "Modification Date"];
     in-out property <[length]> similar_videos_column_size: [35px, size_px, name_px, path_px, 80px, 30px, 30px, 80px, 80px, mod_px];
+    in-out property <[length]> similar_videos_column_weights: [35px, size_px, name_px, path_px, 80px, 30px, 30px, 80px, 80px, mod_px];
+    in-out property <[bool]> similar_videos_column_locked: [false, true, false, false, false, false, false, false, false, true];
     in-out property <[string]> similar_music_column_name: ["Selection", "Size", "File Name", "Title", "Artist", "Year", "Bitrate", "Length", "Genre", "Path", "Modification Date"];
     in-out property <[length]> similar_music_column_size: [35px, size_px, name_px, 80px, 80px, 80px, 80px, 80px, 80px, path_px, mod_px];
+    in-out property <[length]> similar_music_column_weights: [35px, size_px, name_px, 80px, 80px, 80px, 80px, 80px, 80px, path_px, mod_px];
+    in-out property <[bool]> similar_music_column_locked: [false, true, false, false, false, false, false, false, false, false, true];
     in-out property <[string]> invalid_symlink_column_name: ["Selection", "Symlink Name", "Symlink Folder", "Destination Path", "Modification Date"];
     in-out property <[length]> invalid_symlink_column_size: [35px, name_px, path_px, path_px, mod_px];
+    in-out property <[length]> invalid_symlink_column_weights: [35px, name_px, path_px, path_px, mod_px];
+    in-out property <[bool]> invalid_symlink_column_locked: [false, false, false, false, true];
     in-out property <[string]> broken_files_column_name: ["Selection", "File Name", "Path", "Type of Error", "Size", "Modification Date"];
     in-out property <[length]> broken_files_column_size: [35px, name_px, path_px, 200px, size_px, mod_px];
+    in-out property <[length]> broken_files_column_weights: [35px, name_px, path_px, 200px, size_px, mod_px];
+    in-out property <[bool]> broken_files_column_locked: [false, false, false, false, true, true];
     in-out property <[string]> bad_extensions_column_name: ["Selection", "File Name", "Path", "Current Extension", "Proper Extension"];
     in-out property <[length]> bad_extensions_column_size: [35px, name_px, path_px, 40px, 200px];
+    in-out property <[length]> bad_extensions_column_weights: [35px, name_px, path_px, 40px, 200px];
+    in-out property <[bool]> bad_extensions_column_locked: [false, false, false, false, false];
+    in-out property <[string]> file_search_column_name: ["Selection", "Type", "Name", "Folder", "Size", "Modified"];
+    in-out property <[length]> file_search_column_size: [35px, 50px, name_px, path_px, size_px, mod_px];
+    in-out property <[length]> file_search_column_weights: [35px, 50px, name_px, path_px, size_px, mod_px];
+    in-out property <[bool]> file_search_column_locked: [false, true, false, false, true, true];
     in-out property <[string]> bad_names_column_name: ["Selection", "File Name", "New Name", "Path"];
     in-out property <[length]> bad_names_column_size: [35px, name_px, 300px, path_px];
+    in-out property <[length]> bad_names_column_weights: [35px, name_px, 300px, path_px];
+    in-out property <[bool]> bad_names_column_locked: [false, false, false, false];
     in-out property <[string]> exif_remover_column_name: ["Selection", "Size", "File Name", "Path", "EXIF Tags", "Modification Date"];
     in-out property <[length]> exif_remover_column_size: [35px, size_px, name_px, path_px, 300px, mod_px];
-    in-out property <[string]> video_optimizer_column_name: ["Selection", "Size", "File Name", "Path", "Codec", "Dimensions", "New Dimensions", "Modification Date"];
-    in-out property <[length]> video_optimizer_column_size: [35px, size_px, name_px, path_px, 100px, 120px, 160px, mod_px];
+    in-out property <[length]> exif_remover_column_weights: [35px, size_px, name_px, path_px, 300px, mod_px];
+    in-out property <[bool]> exif_remover_column_locked: [false, true, false, false, false, true];
+    in-out property <[string]> video_optimizer_column_name: ["Selection", "Size", "File Name", "Path", "Codec", "Dimensions", "New Dimensions", "Length", "Bitrate", "Modification Date"];
+    in-out property <[length]> video_optimizer_column_size: [35px, size_px, name_px, path_px, 100px, 120px, 160px, 90px, 100px, mod_px];
+    in-out property <[length]> video_optimizer_column_weights: [35px, size_px, name_px, path_px, 100px, 120px, 160px, 90px, 100px, mod_px];
+    in-out property <[bool]> video_optimizer_column_locked: [false, true, false, false, false, false, false, false, false, true];
 }

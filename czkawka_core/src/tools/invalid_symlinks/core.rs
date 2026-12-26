@@ -1,16 +1,21 @@
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use crossbeam_channel::Sender;
 use fun_time::fun_time;
 use log::debug;
 
-use crate::common::dir_traversal::{Collect, DirTraversalBuilder, DirTraversalResult};
-use crate::common::model::{ToolType, WorkContinueStatus};
-use crate::common::progress_data::ProgressData;
-use crate::common::tool_data::CommonToolData;
-use crate::tools::invalid_symlinks::{ErrorType, Info, InvalidSymlinks, MAX_NUMBER_OF_SYMLINK_JUMPS, SymlinkInfo};
+use crate::{
+    common::{
+        dir_traversal::{Collect, DirTraversalBuilder, DirTraversalResult},
+        model::{ToolType, WorkContinueStatus},
+        progress_data::ProgressData,
+        tool_data::CommonToolData,
+    },
+    tools::invalid_symlinks::{ErrorType, Info, InvalidSymlinks, MAX_NUMBER_OF_SYMLINK_JUMPS, SymlinkInfo},
+};
 
 impl InvalidSymlinks {
     pub fn new() -> Self {
@@ -22,7 +27,11 @@ impl InvalidSymlinks {
     }
 
     #[fun_time(message = "check_files", level = "debug")]
-    pub(crate) fn check_files(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) -> WorkContinueStatus {
+    pub(crate) fn check_files(
+        &mut self,
+        stop_flag: &Arc<AtomicBool>,
+        progress_sender: Option<&Sender<ProgressData>>,
+    ) -> WorkContinueStatus {
         let result = DirTraversalBuilder::new()
             .common_data(&self.common_data)
             .group_by(|_fe| ())
@@ -33,18 +42,27 @@ impl InvalidSymlinks {
             .run();
 
         match result {
-            DirTraversalResult::SuccessFiles { grouped_file_entries, warnings } => {
+            DirTraversalResult::SuccessFiles {
+                grouped_file_entries,
+                warnings,
+            } => {
                 self.invalid_symlinks = grouped_file_entries
                     .into_values()
                     .flatten()
                     .filter_map(|e| {
                         let (destination_path, type_of_error) = Self::check_invalid_symlinks(&e.path)?;
-                        Some(e.into_symlinks_entry(SymlinkInfo { destination_path, type_of_error }))
+                        Some(e.into_symlinks_entry(SymlinkInfo {
+                            destination_path,
+                            type_of_error,
+                        }))
                     })
                     .collect();
                 self.information.number_of_invalid_symlinks = self.invalid_symlinks.len();
                 self.common_data.text_messages.warnings.extend(warnings);
-                debug!("Found {} invalid symlinks.", self.information.number_of_invalid_symlinks);
+                debug!(
+                    "Found {} invalid symlinks.",
+                    self.information.number_of_invalid_symlinks
+                );
                 WorkContinueStatus::Continue
             }
             DirTraversalResult::Stopped => WorkContinueStatus::Stop,
@@ -58,30 +76,33 @@ impl InvalidSymlinks {
         match current_file_name.read_link() {
             Ok(t) => {
                 destination_path.push(t);
+                if current_file_name.exists() {
+                    return None;
+                }
                 let mut loop_count = 0;
                 let mut current_path = current_file_name.to_path_buf();
                 loop {
-                    if loop_count == 0 && !current_path.exists() {
-                        type_of_error = ErrorType::NonExistentFile;
-                        break;
-                    }
                     if loop_count == MAX_NUMBER_OF_SYMLINK_JUMPS {
                         type_of_error = ErrorType::InfiniteRecursion;
                         break;
                     }
 
-                    let parent_dir = current_path.parent().map(|p| p.to_path_buf());
+                    let parent_dir = current_path.parent().map(std::path::Path::to_path_buf);
                     current_path = match current_path.read_link() {
                         Ok(t) => {
                             if t.is_relative() {
-                                if let Some(parent) = parent_dir { parent.join(t) } else { t }
+                                if let Some(parent) = parent_dir {
+                                    parent.join(t)
+                                } else {
+                                    t
+                                }
                             } else {
                                 t
                             }
                         }
                         Err(_inspected) => {
-                            // Looks that some next symlinks are broken, but we do nothing with it - TODO why they are broken
-                            return None;
+                            type_of_error = ErrorType::NonExistentFile;
+                            break;
                         }
                     };
 

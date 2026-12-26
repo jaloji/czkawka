@@ -1,5 +1,7 @@
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider } from "std-widgets.slint";
 import { ActiveTab } from "../globals/common.slint";
+import { DiskUsageState } from "../globals/disk_usage_state.slint";
+import { FileSearchState } from "../globals/file_search_state.slint";
 import { Settings } from "../globals/settings.slint";
 import { GuiState } from "../globals/gui_state.slint";
 import { TextComponent } from "settings_list.slint";
@@ -12,7 +14,7 @@ component ComboBoxWrapper inherits HorizontalLayout {
     in-out property <string> text;
     in-out property <[string]> model;
     in-out property <int> current_index;
-    in-out property <string> current_value;
+    in-out property <string> current_value: root.model[root.current_index];
     spacing: 5px;
     vertical-stretch: 0;
     Text {
@@ -32,10 +34,23 @@ component CheckBoxWrapper inherits CheckBox {
     vertical-stretch: 0;
 }
 
-component SubsettingsHeader inherits Text {
-    text: Translations.subsettings_text;
-    font-size: FontSizes.normal;
-    height: 30px;
+component OptionsGroupHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <length> hint_width;
+    spacing: 2px;
+    Text {
+        text: root.title;
+        font-size: FontSizes.normal;
+        font-weight: FontSizes.bold_light;
+        height: 25px;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+
+    HintText {
+        width: root.hint_width;
+        hint_text: root.hint;
+    }
 }
 
 // Reusable text wrapper to centralize font-size and height
@@ -56,6 +71,7 @@ component SliderWrapper inherits HorizontalLayout {
     in-out property <string> text;
     in-out property <string> end_text;
     in-out property <string> max_end_text;
+    callback value_changed();
     spacing: 5px;
     vertical-stretch: 0;
     Text {
@@ -69,6 +85,9 @@ component SliderWrapper inherits HorizontalLayout {
         minimum <=> root.minimum;
         maximum <=> root.maximum;
         value <=> root.value;
+        changed(value) => {
+            root.value_changed();
+        }
     }
 
     Rectangle {
@@ -89,13 +108,28 @@ component SliderWrapper inherits HorizontalLayout {
     }
 }
 
-export component ToolSettings {
-    ScrollView {
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.SimilarImages;
+export component ToolSettings inherits ScrollView {
+    in property <length> limit_height: 400px;
+    // Wrapped text is measured at its current width, so hints need an explicit one for the popup height to be right
+    private property <length> hint_width: root.width - 36px;
+
+    preferred-height: min(content.preferred-height, root.limit_height);
+    min-height: 0px;
+    content-width: root.visible-width;
+    content-height: content.preferred-height;
+
+    content := VerticalLayout {
+        width: root.content-width;
+        height: root.content-height;
+        if GuiState.active_tab == ActiveTab.SimilarImages: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
+
+            OptionsGroupHeader {
+                title: Translations.subsettings_scan_options_text;
+                hint: Translations.subsettings_scan_options_hint_text;
+                hint_width: root.hint_width;
+            }
 
             ComboBoxWrapper {
                 text: Translations.subsettings_images_hash_size_text;
@@ -126,7 +160,21 @@ export component ToolSettings {
             }
 
             Rectangle {
-                height: 0px;
+                height: 6px;
+            }
+
+            OptionsGroupHeader {
+                title: Translations.subsettings_filter_options_text;
+                hint: Translations.subsettings_filter_options_hint_text;
+                hint_width: root.hint_width;
+            }
+
+            SliderWrapper {
+                text: Translations.subsettings_images_max_difference_text;
+                end_text: "(" + round(Settings.similar_images_sub_current_similarity) + "/" + round(Settings.similar_images_sub_max_similarity) + ")";
+                max_end_text: "(" + round(Settings.similar_images_sub_max_similarity) + "/" + round(Settings.similar_images_sub_max_similarity) + ")";
+                maximum <=> Settings.similar_images_sub_max_similarity;
+                value <=> Settings.similar_images_sub_current_similarity;
             }
 
             CheckBoxWrapper {
@@ -139,27 +187,12 @@ export component ToolSettings {
                 checked <=> Settings.similar_images_sub_ignore_same_resolution;
             }
 
-            Rectangle {
-                height: 4px;
-            }
-
-            SliderWrapper {
-                text: Translations.subsettings_images_max_difference_text;
-                end_text: "(" + round(Settings.similar_images_sub_current_similarity) + "/" + round(Settings.similar_images_sub_max_similarity) + ")";
-                max_end_text: "(" + round(Settings.similar_images_sub_max_similarity) + "/" + round(Settings.similar_images_sub_max_similarity) + ")";
-                maximum <=> Settings.similar_images_sub_max_similarity;
-                value <=> Settings.similar_images_sub_current_similarity;
-            }
-
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.DuplicateFiles;
+        if GuiState.active_tab == ActiveTab.DuplicateFiles: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             ComboBoxWrapper {
                 text: Translations.subsettings_duplicates_check_method_text;
                 model: Settings.duplicates_sub_check_method;
@@ -183,12 +216,9 @@ export component ToolSettings {
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.BigFiles;
+        if GuiState.active_tab == ActiveTab.BigFiles: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             ComboBoxWrapper {
                 text: Translations.subsettings_biggest_files_sub_method_text;
                 model: Settings.biggest_files_sub_method;
@@ -197,6 +227,7 @@ export component ToolSettings {
             }
 
             TextComponent {
+                show_dot: false;
                 name: Translations.subsettings_biggest_files_sub_number_of_files_text;
                 model <=> Settings.biggest_files_sub_number_of_files;
             }
@@ -204,11 +235,15 @@ export component ToolSettings {
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.SimilarVideos;
+        if GuiState.active_tab == ActiveTab.SimilarVideos: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
+
+            OptionsGroupHeader {
+                title: Translations.subsettings_scan_options_text;
+                hint: Translations.subsettings_scan_options_hint_text;
+                hint_width: root.hint_width;
+            }
 
             CheckBoxWrapper {
                 text: Translations.subsettings_videos_audio_check_content_text;
@@ -229,7 +264,6 @@ export component ToolSettings {
                     ComboBox {
                         model <=> Settings.similar_videos_visual_preset_names;
                         current-index <=> Settings.similar_videos_visual_preset_index;
-                        current-value <=> Settings.similar_videos_visual_preset_value;
                         selected(value) => {
                             Callabler.similar_videos_visual_preset_changed();
                         }
@@ -238,14 +272,6 @@ export component ToolSettings {
 
                 if Settings.similar_videos_visual_preset_index == 0: VerticalLayout {
                     spacing: 5px;
-
-                    SliderWrapper {
-                        text: Translations.subsettings_videos_max_difference_text;
-                        end_text: "(" + round(Settings.similar_videos_sub_current_similarity) + "/" + round(Settings.similar_videos_sub_max_similarity) + ")";
-                        max_end_text: "(" + round(Settings.similar_videos_sub_max_similarity) + "/" + round(Settings.similar_videos_sub_max_similarity) + ")";
-                        maximum <=> Settings.similar_videos_sub_max_similarity;
-                        value <=> Settings.similar_videos_sub_current_similarity;
-                    }
 
                     SliderWrapper {
                         text: Translations.subsettings_videos_skip_forward_amount_text;
@@ -274,6 +300,33 @@ export component ToolSettings {
                         value <=> Settings.similar_videos_window_count;
                     }
 
+                    CheckBoxWrapper {
+                        text: Translations.subsettings_videos_crop_detect_text;
+                        checked <=> Settings.similar_videos_crop_detect;
+                    }
+                }
+
+                Rectangle {
+                    height: 6px;
+                }
+
+                OptionsGroupHeader {
+                    title: Translations.subsettings_filter_options_text;
+                    hint: Translations.subsettings_filter_options_hint_text;
+                    hint_width: root.hint_width;
+                }
+
+                if Settings.similar_videos_visual_preset_index == 0: VerticalLayout {
+                    spacing: 5px;
+
+                    SliderWrapper {
+                        text: Translations.subsettings_videos_max_difference_text;
+                        end_text: "(" + round(Settings.similar_videos_sub_current_similarity) + "/" + round(Settings.similar_videos_sub_max_similarity) + ")";
+                        max_end_text: "(" + round(Settings.similar_videos_sub_max_similarity) + "/" + round(Settings.similar_videos_sub_max_similarity) + ")";
+                        maximum <=> Settings.similar_videos_sub_max_similarity;
+                        value <=> Settings.similar_videos_sub_current_similarity;
+                    }
+
                     SliderWrapper {
                         text: Translations.subsettings_videos_duration_tolerance_pct_text;
                         end_text: "(" + round(Settings.similar_videos_duration_tolerance_pct) + "%)";
@@ -300,15 +353,7 @@ export component ToolSettings {
                         minimum <=> Settings.similar_videos_subclip_min_match_min;
                         value <=> Settings.similar_videos_subclip_min_match;
                     }
-                }
 
-                Rectangle {
-                    height: 4px;
-                }
-
-                if Settings.similar_videos_visual_preset_index == 0: CheckBoxWrapper {
-                    text: Translations.subsettings_videos_crop_detect_text;
-                    checked <=> Settings.similar_videos_crop_detect;
                 }
 
                 CheckBoxWrapper {
@@ -320,8 +365,6 @@ export component ToolSettings {
                     text: Translations.subsettings_videos_ignore_same_resolution_text;
                     checked <=> Settings.similar_videos_sub_ignore_same_resolution;
                 }
-
-                Rectangle { }
             }
 
             if Settings.similar_videos_audio_check_content: VerticalLayout {
@@ -338,11 +381,16 @@ export component ToolSettings {
                     ComboBox {
                         model <=> Settings.similar_videos_audio_preset_names;
                         current-index <=> Settings.similar_videos_audio_preset_index;
-                        current-value <=> Settings.similar_videos_audio_preset_value;
                         selected(value) => {
                             Callabler.similar_videos_audio_preset_changed();
                         }
                     }
+                }
+
+                OptionsGroupHeader {
+                    title: Translations.subsettings_filter_options_text;
+                    hint: Translations.subsettings_filter_options_hint_text;
+                    hint_width: root.hint_width;
                 }
 
                 if Settings.similar_videos_audio_preset_index == 0: VerticalLayout {
@@ -381,10 +429,7 @@ export component ToolSettings {
                         maximum <=> Settings.similar_videos_audio_maximum_difference_max;
                         value <=> Settings.similar_videos_audio_maximum_difference;
                     }
-                }
 
-                Rectangle {
-                    height: 4px;
                 }
 
                 CheckBoxWrapper {
@@ -396,16 +441,20 @@ export component ToolSettings {
                     text: Translations.subsettings_videos_ignore_same_resolution_text;
                     checked <=> Settings.similar_videos_sub_ignore_same_resolution;
                 }
-
-                Rectangle { }
             }
+
+            Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.SimilarMusic;
+        if GuiState.active_tab == ActiveTab.SimilarMusic: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
+
+            OptionsGroupHeader {
+                title: Translations.subsettings_scan_options_text;
+                hint: Translations.subsettings_scan_options_hint_text;
+                hint_width: root.hint_width;
+            }
 
             ComboBoxWrapper {
                 text: Translations.subsettings_music_audio_check_type_text;
@@ -413,6 +462,17 @@ export component ToolSettings {
                 current_index <=> Settings.similar_music_sub_audio_check_type_index;
                 current_value <=> Settings.similar_music_sub_audio_check_type_value;
             }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            OptionsGroupHeader {
+                title: Translations.subsettings_filter_options_text;
+                hint: Translations.subsettings_filter_options_hint_text;
+                hint_width: root.hint_width;
+            }
+
             if Settings.similar_music_sub_audio_check_type_index == 0: VerticalLayout {
                 spacing: 5px;
                 CheckBoxWrapper {
@@ -482,12 +542,9 @@ export component ToolSettings {
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.EmptyFiles;
+        if GuiState.active_tab == ActiveTab.EmptyFiles: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             LabelText { label_text: Translations.subsettings_empty_files_type_text; }
 
             CheckBoxWrapper {
@@ -496,6 +553,7 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_empty_files_zero_byte_content_hint_text;
             }
 
@@ -505,18 +563,16 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_empty_files_non_printable_content_hint_text;
             }
 
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.TemporaryFiles;
+        if GuiState.active_tab == ActiveTab.TemporaryFiles: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             LabelText { label_text: Translations.subsettings_temporary_files_extensions_text; }
 
             HorizontalLayout {
@@ -534,18 +590,16 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_temporary_files_extensions_hint_text;
             }
 
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.BrokenFiles;
+        if GuiState.active_tab == ActiveTab.BrokenFiles: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             LabelText { label_text: Translations.subsettings_broken_files_type_text; }
 
             CheckBoxWrapper {
@@ -574,6 +628,7 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_broken_files_video_ffprobe_info_text;
             }
 
@@ -583,6 +638,7 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_broken_files_video_ffmpeg_info_text;
             }
 
@@ -599,12 +655,9 @@ export component ToolSettings {
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.BadNames;
+        if GuiState.active_tab == ActiveTab.BadNames: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             LabelText { label_text: Translations.subsettings_bad_names_issues_text; }
 
             CheckBoxWrapper {
@@ -613,6 +666,7 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_bad_names_uppercase_extension_hint_text;
             }
 
@@ -622,6 +676,7 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_bad_names_emoji_used_hint_text;
             }
 
@@ -631,6 +686,7 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_bad_names_space_at_start_end_hint_text;
             }
 
@@ -640,6 +696,7 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_bad_names_non_ascii_hint_text;
             }
 
@@ -649,11 +706,11 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_bad_names_restricted_charset_hint_text;
             }
 
-            HorizontalLayout {
-                visible: Settings.bad_names_sub_restricted_charset_enabled;
+            if Settings.bad_names_sub_restricted_charset_enabled: HorizontalLayout {
                 spacing: 5px;
                 Text {
                     text: Translations.subsettings_bad_names_allowed_chars_text;
@@ -671,18 +728,16 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_bad_names_remove_duplicated_hint_text;
             }
 
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.VideoOptimizer;
+        if GuiState.active_tab == ActiveTab.VideoOptimizer: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             ComboBoxWrapper {
                 text: Translations.subsettings_video_optimizer_mode_text;
                 model: Settings.video_optimizer_sub_mode;
@@ -748,6 +803,7 @@ export component ToolSettings {
                 }
 
                 HintText {
+                    width: root.hint_width;
                     hint_text: Translations.subsettings_video_optimizer_black_pixel_threshold_hint_text;
                 }
 
@@ -773,6 +829,7 @@ export component ToolSettings {
                 }
 
                 HintText {
+                    width: root.hint_width;
                     hint_text: Translations.subsettings_video_optimizer_black_bar_min_percentage_hint_text;
                 }
 
@@ -798,6 +855,7 @@ export component ToolSettings {
                 }
 
                 HintText {
+                    width: root.hint_width;
                     hint_text: Translations.subsettings_video_optimizer_max_samples_hint_text;
                 }
 
@@ -823,6 +881,7 @@ export component ToolSettings {
                 }
 
                 HintText {
+                    width: root.hint_width;
                     hint_text: Translations.subsettings_video_optimizer_min_crop_size_hint_text;
                 }
             }
@@ -830,12 +889,9 @@ export component ToolSettings {
             Rectangle { }
         }
 
-        VerticalLayout {
-            visible: GuiState.active_tab == ActiveTab.ExifRemover;
+        if GuiState.active_tab == ActiveTab.ExifRemover: VerticalLayout {
             spacing: 5px;
             padding: 10px;
-            SubsettingsHeader { }
-
             HorizontalLayout {
                 spacing: 5px;
                 Text {
@@ -851,7 +907,97 @@ export component ToolSettings {
             }
 
             HintText {
+                width: root.hint_width;
                 hint_text: Translations.subsettings_exif_ignored_tags_hint_text;
+            }
+
+            Rectangle { }
+        }
+
+        if GuiState.active_tab == ActiveTab.DiskUsage: VerticalLayout {
+            spacing: 5px;
+            padding: 10px;
+
+            ComboBoxWrapper {
+                text: Translations.disk_usage_content_detection_text;
+                model: [
+                    Translations.disk_usage_content_detection_extension_text,
+                    Translations.disk_usage_content_detection_large_text,
+                    Translations.disk_usage_content_detection_all_text,
+                ];
+                current_index <=> DiskUsageState.content_detection_index;
+            }
+
+            HintText {
+                width: root.hint_width;
+                hint_text: Translations.disk_usage_content_detection_hint_text;
+            }
+
+            Rectangle {
+                height: 6px;
+            }
+
+            OptionsGroupHeader {
+                title: Translations.disk_usage_detail_title_text;
+                hint: Translations.disk_usage_detail_hint_text;
+                hint_width: root.hint_width;
+            }
+
+            SliderWrapper {
+                text: Translations.disk_usage_group_below_text;
+                end_text: "1/" + round(pow(10, round(DiskUsageState.group_exponent)));
+                max_end_text: "1/10000000";
+                minimum: 2;
+                maximum: 7;
+                value <=> DiskUsageState.group_exponent;
+                value_changed => {
+                    DiskUsageState.options_changed();
+                }
+            }
+
+            SliderWrapper {
+                text: Translations.disk_usage_min_item_text;
+                end_text: round(DiskUsageState.min_item_px) + " px";
+                max_end_text: "10 px";
+                minimum: 1;
+                maximum: 10;
+                value <=> DiskUsageState.min_item_px;
+                value_changed => {
+                    DiskUsageState.options_changed();
+                }
+            }
+
+            SliderWrapper {
+                text: Translations.disk_usage_folder_block_text;
+                end_text: round(DiskUsageState.folder_block_px) == 0 ? "-" : round(DiskUsageState.folder_block_px) + " px";
+                max_end_text: "60 px";
+                minimum: 0;
+                maximum: 60;
+                value <=> DiskUsageState.folder_block_px;
+                value_changed => {
+                    DiskUsageState.options_changed();
+                }
+            }
+
+            Rectangle { }
+        }
+        if GuiState.active_tab == ActiveTab.FileSearch: VerticalLayout {
+            spacing: 5px;
+            padding: 10px;
+
+            ComboBoxWrapper {
+                text: Translations.disk_usage_content_detection_text;
+                model: [
+                    Translations.disk_usage_content_detection_extension_text,
+                    Translations.disk_usage_content_detection_large_text,
+                    Translations.disk_usage_content_detection_all_text,
+                ];
+                current_index <=> FileSearchState.content_detection_index;
+            }
+
+            HintText {
+                width: root.hint_width;
+                hint_text: Translations.disk_usage_content_detection_hint_text;
             }
 
             Rectangle { }

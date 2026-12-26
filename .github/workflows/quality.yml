@@ -2,26 +2,29 @@ name: 🧹 Quality
 
 on:
   push:
-    branches: [ master, main ]
   pull_request:
-    branches: [ master, main ]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.head.repo.full_name != github.repository && github.event.pull_request.number || github.run_id) || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
 
       - name: Install Gtk 4
-        run: sudo apt update || true; sudo apt install -y libgtk-4-dev libraw-dev libheif-dev libavif-dev libdav1d-dev libasound2-dev -y
+        run: sudo apt update || true; sudo apt install -y libgtk-4-dev libasound2-dev -y
 
       - name: Setup rust version
         run: |
-          rustup default 1.94.1
+          rustup default 1.99.0
           rustup component add rustfmt
           rustup component add clippy
 
@@ -39,3 +42,9 @@ jobs:
         run: |
           cargo clippy --all-targets --all-features -- -D warnings
           cargo clippy --all-targets -- -D warnings
+
+      - name: Check the format and run clippy of Krokiet zelazo
+        run: |
+          for dir in krokiet_zelazo; do
+            (cd $dir && cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings)
+          done

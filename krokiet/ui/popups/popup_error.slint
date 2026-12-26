@@ -10,12 +10,15 @@ export component PopupError inherits Rectangle {
     private property <length> popup_min_height: 190px;
     private property <string> message_text;
     callback show_popup(string);
+    public function close_popup() {
+        popup_window.close();
+    }
 
     popup_window := PopupBase {
         width: popup_width;
         popup_min_height: popup_min_height;
-        x: (parent.width - popup_width) / 2.0;
-        y: (parent.height - self.height) / 2.0;
+        x: round(((parent.width - popup_width) / 2.0) / 1px) * 1px;
+        y: round(((parent.height - self.height) / 2.0) / 1px) * 1px;
         title_text <=> Translations.popup_error_title_text;
         show_cancel_button: false;
 

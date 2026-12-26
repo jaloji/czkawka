@@ -1,22 +1,26 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
-use czkawka_core::common::image::{ImgResizeOptions, get_dynamic_image_from_path};
-use czkawka_core::re_exported::FirFilterType;
-use gdk4::gdk_pixbuf::{InterpType, Pixbuf};
-use gtk4::prelude::*;
-use gtk4::{Align, CheckButton, Orientation, Picture, ScrolledWindow, TreeIter, TreeModel, TreePath, Widget};
-use image::DynamicImage;
+use czkawka_core::{
+    common::image::{ImgResizeOptions, load_image_from_path},
+    re_exported::{ColorType, Image as RustImage},
+};
+use gdk4::gdk_pixbuf::InterpType;
+use gtk4::{
+    Align, CheckButton, Orientation, Picture, ScrolledWindow, TreeIter, TreeModel, TreePath, Widget, prelude::*,
+};
 use log::error;
 
-use crate::flg;
-use crate::gtk_traits::WidgetTraits;
-use crate::gui_structs::common_tree_view::SubView;
-use crate::gui_structs::gui_data::GuiData;
-use crate::help_functions::{get_full_name_from_path_name, get_max_file_name};
-use crate::helpers::image_operations::{get_pixbuf_from_dynamic_image, resize_pixbuf_dimension};
-use crate::helpers::list_store_operations::count_number_of_groups;
-use crate::notebook_info::NotebookObject;
+use crate::{
+    flg,
+    gtk_traits::WidgetTraits,
+    gui_structs::{common_tree_view::SubView, gui_data::GuiData},
+    help_functions::{get_full_name_from_path_name, get_max_file_name},
+    helpers::{
+        image_operations::{get_pixbuf_from_image, resize_pixbuf_dimension},
+        list_store_operations::count_number_of_groups,
+    },
+    notebook_info::NotebookObject,
+};
 
 const BIG_PREVIEW_SIZE: i32 = 1024;
 const SMALL_PREVIEW_SIZE: i32 = 130;
@@ -43,8 +47,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
 
     let image_compare_left = gui_data.compare_images.image_compare_left.clone();
     let image_compare_right = gui_data.compare_images.image_compare_right.clone();
-
-    let check_button_settings_use_rust_preview = gui_data.settings.check_button_settings_use_rust_preview.clone();
 
     window_compare.set_default_size(700, 700);
 
@@ -81,7 +83,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
             &shared_using_for_preview,
             &button_go_previous_compare_group,
             &button_go_next_compare_group,
-            &check_button_settings_use_rust_preview,
         );
 
         window_compare.set_visible(true);
@@ -124,7 +125,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
     let image_compare_left = gui_data.compare_images.image_compare_left.clone();
     let image_compare_right = gui_data.compare_images.image_compare_right.clone();
 
-    let check_button_settings_use_rust_preview = gui_data.settings.check_button_settings_use_rust_preview.clone();
     let common_tree_views = gui_data.main_notebook.common_tree_views.clone();
 
     button_go_previous_compare_group.connect_clicked(move |button_go_previous_compare_group| {
@@ -160,7 +160,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
             &shared_using_for_preview,
             button_go_previous_compare_group,
             &button_go_next_compare_group,
-            &check_button_settings_use_rust_preview,
         );
     });
 
@@ -181,7 +180,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
     let image_compare_left = gui_data.compare_images.image_compare_left.clone();
     let image_compare_right = gui_data.compare_images.image_compare_right.clone();
 
-    let check_button_settings_use_rust_preview = gui_data.settings.check_button_settings_use_rust_preview.clone();
     let common_tree_views = gui_data.main_notebook.common_tree_views.clone();
 
     button_go_next_compare_group.connect_clicked(move |button_go_next_compare_group| {
@@ -217,7 +215,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
             &shared_using_for_preview,
             &button_go_previous_compare_group,
             button_go_next_compare_group,
-            &check_button_settings_use_rust_preview,
         );
     });
 
@@ -238,8 +235,16 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
         let sv = common_tree_views.get_current_subview();
         let model = sv.get_model();
 
-        let main_tree_path = shared_current_path.borrow().as_ref().expect("Missing current path").clone();
-        let this_tree_path = shared_using_for_preview.borrow().0.clone().expect("Missing left preview path");
+        let main_tree_path = shared_current_path
+            .borrow()
+            .as_ref()
+            .expect("Missing current path")
+            .clone();
+        let this_tree_path = shared_using_for_preview
+            .borrow()
+            .0
+            .clone()
+            .expect("Missing left preview path");
         if main_tree_path == this_tree_path {
             return; // Selected header, so we don't need to select result in treeview
             // TODO this should be handled by disabling entirely check box
@@ -262,8 +267,16 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
         let sv = common_tree_views.get_current_subview();
         let model = sv.get_model();
 
-        let main_tree_path = shared_current_path.borrow().as_ref().expect("Missing current path").clone();
-        let this_tree_path = shared_using_for_preview.borrow().1.clone().expect("Missing right preview path");
+        let main_tree_path = shared_current_path
+            .borrow()
+            .as_ref()
+            .expect("Missing current path")
+            .clone();
+        let this_tree_path = shared_using_for_preview
+            .borrow()
+            .1
+            .clone()
+            .expect("Missing right preview path");
         if main_tree_path == this_tree_path {
             return; // Selected header, so we don't need to select result in treeview
             // TODO this should be handled by disabling entirely check box
@@ -295,7 +308,6 @@ fn populate_groups_at_start(
     shared_using_for_preview: &Rc<RefCell<(Option<TreePath>, Option<TreePath>)>>,
     button_go_previous_compare_group: &gtk4::Button,
     button_go_next_compare_group: &gtk4::Button,
-    check_button_settings_use_rust_preview: &CheckButton,
 ) {
     if current_group == 1 {
         button_go_previous_compare_group.set_sensitive(false);
@@ -317,7 +329,7 @@ fn populate_groups_at_start(
     );
     *shared_current_path.borrow_mut() = Some(tree_path);
 
-    let cache_all_images = generate_cache_for_results(all_vec, check_button_settings_use_rust_preview.is_active());
+    let cache_all_images = generate_cache_for_results(all_vec);
 
     // This is safe, because cache have at least 2 results
     image_compare_left.set_paintable(cache_all_images[0].2.paintable().as_ref());
@@ -370,13 +382,21 @@ fn populate_groups_at_start(
     }
     assert!(found);
 
-    let is_active = model.get::<bool>(&model.iter(&cache_all_images[0].4).expect("Using invalid tree_path"), nb_object.column_selection);
+    let is_active = model.get::<bool>(
+        &model.iter(&cache_all_images[0].4).expect("Using invalid tree_path"),
+        nb_object.column_selection,
+    );
     check_button_left_preview_text.set_active(is_active);
-    let is_active = model.get::<bool>(&model.iter(&cache_all_images[1].4).expect("Using invalid tree_path"), nb_object.column_selection);
+    let is_active = model.get::<bool>(
+        &model.iter(&cache_all_images[1].4).expect("Using invalid tree_path"),
+        nb_object.column_selection,
+    );
     check_button_right_preview_text.set_active(is_active);
 }
 
-fn generate_cache_for_results(vector_with_path: Vec<(String, String, TreePath)>, use_rust_loader: bool) -> Vec<(String, String, Picture, Picture, TreePath)> {
+fn generate_cache_for_results(
+    vector_with_path: Vec<(String, String, TreePath)>,
+) -> Vec<(String, String, Picture, Picture, TreePath)> {
     // TODO use here threads,
     // For now threads cannot be used because Image and TreeIter cannot be used in threads
     let mut cache_all_images = Vec::new();
@@ -384,44 +404,36 @@ fn generate_cache_for_results(vector_with_path: Vec<(String, String, TreePath)>,
         let small_img = Picture::new();
         let big_img = Picture::new();
 
-        let mut pixbuf = get_pixbuf_from_dynamic_image(DynamicImage::new_rgb8(1, 1)).expect("Failed to create pixbuf");
+        let mut pixbuf = get_pixbuf_from_image(
+            RustImage::from_u8(1, 1, ColorType::Rgb, vec![0, 0, 0]).expect("Failed to create image"),
+        );
 
-        if use_rust_loader {
-            match get_dynamic_image_from_path(
-                &full_path,
-                Some(ImgResizeOptions {
-                    max_width: BIG_PREVIEW_SIZE as u32,
-                    max_height: BIG_PREVIEW_SIZE as u32,
-                    filter: FirFilterType::Bilinear,
-                }),
-            )
-            .and_then(|e| get_pixbuf_from_dynamic_image(e.image))
-            {
-                Ok(t) => {
-                    pixbuf = t;
-                }
-                Err(e) => {
-                    error!("Failed to open image {full_path}, reason {e}");
-                }
-            }
-        } else {
-            match Pixbuf::from_file(&full_path) {
-                Ok(t) => {
-                    pixbuf = t;
-                }
-                Err(e) => {
-                    error!("Failed to open image {full_path}, reason {e}");
-                }
-            }
+        match load_image_from_path(
+            &full_path,
+            Some(ImgResizeOptions {
+                max_width: BIG_PREVIEW_SIZE as u32,
+                max_height: BIG_PREVIEW_SIZE as u32,
+            }),
+        )
+        .map(|e| get_pixbuf_from_image(e.image))
+        {
+            Ok(t) => pixbuf = t,
+            Err(e) => error!("Failed to open image {full_path}, reason {e}"),
         }
 
         #[expect(clippy::never_loop)]
         loop {
-            let Some(pixbuf_big) = resize_pixbuf_dimension(&pixbuf, (BIG_PREVIEW_SIZE, BIG_PREVIEW_SIZE), InterpType::Bilinear) else {
+            let Some(pixbuf_big) =
+                resize_pixbuf_dimension(&pixbuf, (BIG_PREVIEW_SIZE, BIG_PREVIEW_SIZE), InterpType::Bilinear)
+            else {
                 error!("Failed to resize image {full_path}.");
                 break;
             };
-            let Some(pixbuf_small) = resize_pixbuf_dimension(&pixbuf_big, (SMALL_PREVIEW_SIZE, SMALL_PREVIEW_SIZE), InterpType::Bilinear) else {
+            let Some(pixbuf_small) = resize_pixbuf_dimension(
+                &pixbuf_big,
+                (SMALL_PREVIEW_SIZE, SMALL_PREVIEW_SIZE),
+                InterpType::Bilinear,
+            ) else {
                 error!("Failed to resize image {full_path}.");
                 break;
             };
@@ -436,7 +448,13 @@ fn generate_cache_for_results(vector_with_path: Vec<(String, String, TreePath)>,
     cache_all_images
 }
 
-fn get_all_path(model: &TreeModel, current_path: &TreePath, column_header: i32, column_path: i32, column_name: i32) -> Vec<(String, String, TreePath)> {
+fn get_all_path(
+    model: &TreeModel,
+    current_path: &TreePath,
+    column_header: i32,
+    column_path: i32,
+    column_name: i32,
+) -> Vec<(String, String, TreePath)> {
     let mut used_iter = model.iter(current_path).expect("Using invalid tree_path");
 
     assert!(model.get::<bool>(&used_iter, column_header));
@@ -530,7 +548,9 @@ fn populate_similar_scrolled_view(
 
         let button_left = gtk4::Button::builder().label(&flg!("compare_move_left_button")).build();
         let label = gtk4::Label::builder().label((number + 1).to_string()).build();
-        let button_right = gtk4::Button::builder().label(&flg!("compare_move_right_button")).build();
+        let button_right = gtk4::Button::builder()
+            .label(&flg!("compare_move_right_button"))
+            .build();
 
         let image_compare_left = image_compare_left.clone();
         let image_compare_right = image_compare_right.clone();
@@ -546,12 +566,23 @@ fn populate_similar_scrolled_view(
 
         button_left.connect_clicked(move |_button_left| {
             shared_using_for_preview_clone.borrow_mut().0 = Some(tree_path_clone.clone());
-            update_bottom_buttons(&all_gtk_box_clone, &shared_using_for_preview_clone, &shared_image_cache_clone);
+            update_bottom_buttons(
+                &all_gtk_box_clone,
+                &shared_using_for_preview_clone,
+                &shared_image_cache_clone,
+            );
             image_compare_left.set_paintable(big_thumbnail_clone.paintable().as_ref());
 
-            let is_active = model_clone.get::<bool>(&model_clone.iter(&tree_path_clone).expect("Invalid tree_path"), column_selection);
+            let is_active = model_clone.get::<bool>(
+                &model_clone.iter(&tree_path_clone).expect("Invalid tree_path"),
+                column_selection,
+            );
             check_button_left_preview_text_clone.set_active(is_active);
-            check_button_left_preview_text_clone.set_label(Some(&format!("{}. {}", number + 1, get_max_file_name(&path_clone, 60))));
+            check_button_left_preview_text_clone.set_label(Some(&format!(
+                "{}. {}",
+                number + 1,
+                get_max_file_name(&path_clone, 60)
+            )));
         });
 
         let big_thumbnail_clone = big_thumbnail.clone();
@@ -565,12 +596,23 @@ fn populate_similar_scrolled_view(
 
         button_right.connect_clicked(move |_button_right| {
             shared_using_for_preview_clone.borrow_mut().1 = Some(tree_path_clone.clone());
-            update_bottom_buttons(&all_gtk_box_clone, &shared_using_for_preview_clone, &shared_image_cache_clone);
+            update_bottom_buttons(
+                &all_gtk_box_clone,
+                &shared_using_for_preview_clone,
+                &shared_image_cache_clone,
+            );
             image_compare_right.set_paintable(big_thumbnail_clone.paintable().as_ref());
 
-            let is_active = model_clone.get::<bool>(&model_clone.iter(&tree_path_clone).expect("Invalid tree_path"), column_selection);
+            let is_active = model_clone.get::<bool>(
+                &model_clone.iter(&tree_path_clone).expect("Invalid tree_path"),
+                column_selection,
+            );
             check_button_right_preview_text_clone.set_active(is_active);
-            check_button_right_preview_text_clone.set_label(Some(&format!("{}. {}", number + 1, get_max_file_name(&path_clone, 60))));
+            check_button_right_preview_text_clone.set_label(Some(&format!(
+                "{}. {}",
+                number + 1,
+                get_max_file_name(&path_clone, 60)
+            )));
         });
 
         smaller_box.append(&button_left);
@@ -603,15 +645,27 @@ fn update_bottom_buttons(
     shared_using_for_preview: &Rc<RefCell<(Option<TreePath>, Option<TreePath>)>>,
     image_cache: &Rc<RefCell<Vec<(String, String, Picture, Picture, TreePath)>>>,
 ) {
-    let left_tree_view = shared_using_for_preview.borrow().0.clone().expect("Left tree_view not set");
-    let right_tree_view = shared_using_for_preview.borrow().1.clone().expect("Right tree_view not set");
+    let left_tree_view = shared_using_for_preview
+        .borrow()
+        .0
+        .clone()
+        .expect("Left tree_view not set");
+    let right_tree_view = shared_using_for_preview
+        .borrow()
+        .1
+        .clone()
+        .expect("Right tree_view not set");
 
     for (number, i) in all_gtk_box.get_all_direct_children().into_iter().enumerate() {
         let cache_tree_path = (*image_cache.borrow())[number].4.clone();
         let is_chosen = cache_tree_path != right_tree_view && cache_tree_path != left_tree_view;
 
         let bx = i.downcast::<gtk4::Box>().expect("Not Box");
-        let smaller_bx = bx.first_child().expect("No first child").downcast::<gtk4::Box>().expect("First child is not Box");
+        let smaller_bx = bx
+            .first_child()
+            .expect("No first child")
+            .downcast::<gtk4::Box>()
+            .expect("First child is not Box");
         for items in smaller_bx.get_all_direct_children() {
             if let Ok(btn) = items.downcast::<gtk4::Button>() {
                 btn.set_sensitive(is_chosen);
@@ -632,7 +686,9 @@ fn get_current_group_and_iter_from_selection(sv: &SubView) -> (u32, TreePath) {
 
     let selected_records = selection.selected_rows().0;
 
-    let mut iter = model.iter_first().expect("Model is no empty, so should have first item"); // Checking that treeview is not empty should be done before
+    let mut iter = model
+        .iter_first()
+        .expect("Model is no empty, so should have first item"); // Checking that treeview is not empty should be done before
     header_clone = iter; // if nothing selected, use first group
     possible_header = iter; // if nothing selected, use first group
     assert!(model.get::<bool>(&iter, column_header)); // First element should be header

@@ -1,7 +1,6 @@
 use slint::{Model, ModelRc, SharedString, VecModel};
 
-use crate::SingleMainListModel;
-use crate::common::connect_i32_into_u64;
+use crate::{SingleMainListModel, common::connect_i32_into_u64};
 
 #[derive(Clone)]
 pub struct SimplerSingleMainListModel {
@@ -10,7 +9,7 @@ pub struct SimplerSingleMainListModel {
     pub header_row: bool,
     pub focused_row: bool,
     pub val_int: Vec<i32>,
-    pub val_str: Vec<String>,
+    pub val_str: Vec<SharedString>,
 }
 
 impl SimplerSingleMainListModel {
@@ -36,7 +35,7 @@ impl From<&SingleMainListModel> for SimplerSingleMainListModel {
             header_row: model.header_row,
             focused_row: model.focused_row,
             val_int: model.val_int.iter().collect(),
-            val_str: model.val_str.iter().map(|e| e.to_string()).collect(),
+            val_str: model.val_str.iter().collect(),
         }
     }
 }
@@ -48,7 +47,7 @@ impl From<SimplerSingleMainListModel> for SingleMainListModel {
             header_row: val.header_row,
             focused_row: val.focused_row,
             val_int: ModelRc::new(VecModel::from(val.val_int)),
-            val_str: ModelRc::new(VecModel::from(val.val_str.into_iter().map(|s| s.into()).collect::<Vec<SharedString>>())),
+            val_str: ModelRc::new(VecModel::from(val.val_str)),
         }
     }
 }
@@ -59,7 +58,10 @@ pub trait ToSimplerVec {
 
 impl ToSimplerVec for ModelRc<SingleMainListModel> {
     fn to_simpler_enumerated_vec(self) -> Vec<(usize, SimplerSingleMainListModel)> {
-        let vec_model = self.as_any().downcast_ref::<VecModel<SingleMainListModel>>().expect("Only VecModel is supported");
+        let vec_model = self
+            .as_any()
+            .downcast_ref::<VecModel<SingleMainListModel>>()
+            .expect("Only VecModel is supported");
         vec_model
             .iter()
             .enumerate()
@@ -73,7 +75,7 @@ pub trait ToSlintModel {
 }
 impl ToSlintModel for Vec<SimplerSingleMainListModel> {
     fn to_vec_model(self) -> Vec<SingleMainListModel> {
-        self.into_iter().map(|model| model.into()).collect()
+        self.into_iter().map(std::convert::Into::into).collect()
     }
 }
 

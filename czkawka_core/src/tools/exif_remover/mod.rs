@@ -1,16 +1,14 @@
 pub mod core;
+pub(crate) mod exif_io;
 #[cfg(test)]
 mod tests;
 pub mod traits;
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::tool_data::CommonToolData;
-use crate::common::traits::ResultEntry;
+use crate::common::{tool_data::CommonToolData, traits::ResultEntry};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Info {
@@ -68,7 +66,6 @@ pub struct ExifRemover {
     exif_files: Vec<ExifEntry>,
     files_to_check: BTreeMap<String, ExifEntry>,
     params: ExifRemoverParameters,
-    additional_excluded_tags: BTreeMap<&'static str, Vec<&'static str>>,
 }
 
 impl ExifRemover {

@@ -18,7 +18,7 @@ component PathRow inherits Rectangle {
 
     height: 30px;
     border_radius: 5px;
-    background: ColorPalette.get_listview_color(root.focused_row, touch_area.has-hover);
+    background: ColorPalette.get_listview_color(root.focused_row, touch_area.has-hover, false);
 
     touch_area := TouchArea {
         clicked => { root.row_clicked(true); }
@@ -66,6 +66,9 @@ component PathRow inherits Rectangle {
                 width: 50px;
                 icon: @image-url("../../icons/krokiet_delete.svg");
                 colorize-icon: true;
+                Tooltip {
+                    text: @markdown("\{Translations.tooltip_remove_path_text}");
+                }
                 clicked => { root.delete_clicked(); }
             }
         }

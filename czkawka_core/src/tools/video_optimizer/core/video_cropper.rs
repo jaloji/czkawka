@@ -1,16 +1,24 @@
-use std::path::Path;
-use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    path::Path,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use image::RgbImage;
+use imagia::Image;
 use log::error;
 
-use crate::common::consts::VIDEO_RESOLUTION_LIMIT;
-use crate::common::process_utils::run_command_interruptible;
-use crate::common::video_utils::{VideoMetadata, extract_frame_ffmpeg};
-use crate::flc;
-use crate::tools::video_optimizer::{VideoCropEntry, VideoCropParams, VideoCropSingleFixParams, VideoCroppingMechanism};
+use crate::{
+    common::{
+        consts::VIDEO_RESOLUTION_LIMIT,
+        process_utils::run_command_interruptible,
+        video_utils::{VideoMetadata, extract_frame_ffmpeg},
+    },
+    flc,
+    tools::video_optimizer::{VideoCropEntry, VideoCropParams, VideoCropSingleFixParams, VideoCroppingMechanism},
+};
 
 const MIN_SAMPLES: usize = 3;
 const MIN_SAMPLE_INTERVAL: f32 = 0.1;
@@ -25,7 +33,12 @@ struct Rectangle {
 
 impl Rectangle {
     fn new(top: u32, bottom: u32, left: u32, right: u32) -> Self {
-        let s = Self { top, bottom, left, right };
+        let s = Self {
+            top,
+            bottom,
+            left,
+            right,
+        };
         s.validate();
         s
     }
@@ -65,13 +78,22 @@ impl Rectangle {
     fn is_cropping_needed(&self, width: u32, height: u32, min_crop_size: u32) -> bool {
         let right_margin = width - self.right;
         let bottom_margin = height - self.bottom;
-        self.left > min_crop_size || right_margin > min_crop_size || self.top > min_crop_size || bottom_margin > min_crop_size
+        self.left > min_crop_size
+            || right_margin > min_crop_size
+            || self.top > min_crop_size
+            || bottom_margin > min_crop_size
     }
 }
 
-fn is_pixel_black(img: &image::RgbImage, x: u32, y: u32, black_pixel_threshold: u8) -> bool {
-    let pixel = img.get_pixel(x, y);
-    pixel.0.iter().all(|&channel| channel <= black_pixel_threshold)
+fn rgb_samples(frame: &Image) -> &[u8] {
+    frame.as_u8().expect("Frames extracted by ffmpeg are always 8-bit RGB")
+}
+
+fn is_pixel_black(samples: &[u8], width: u32, x: u32, y: u32, black_pixel_threshold: u8) -> bool {
+    let start = (y as usize * width as usize + x as usize) * 3;
+    samples
+        .get(start..start + 3)
+        .is_some_and(|pixel| pixel.iter().all(|&channel| channel <= black_pixel_threshold))
 }
 
 #[derive(Debug)]
@@ -81,13 +103,16 @@ enum BlackBarResult {
     FullBlackImage,
 }
 
-fn detect_black_bars(rgb_img: &RgbImage, params: &VideoCropParams) -> BlackBarResult {
-    let (width, height) = rgb_img.dimensions();
+fn detect_black_bars(rgb_img: &Image, params: &VideoCropParams) -> BlackBarResult {
+    let (width, height) = (rgb_img.width(), rgb_img.height());
+    let samples = rgb_samples(rgb_img);
     let min_percentage = params.black_bar_min_percentage as f32 / 100.0;
 
     let mut left_crop = 0u32;
     for x in 0..width {
-        let black_pixels = (0..height).filter(|&y| is_pixel_black(rgb_img, x, y, params.black_pixel_threshold)).count();
+        let black_pixels = (0..height)
+            .filter(|&y| is_pixel_black(samples, width, x, y, params.black_pixel_threshold))
+            .count();
         if (black_pixels as f32 / height as f32) < min_percentage {
             break;
         }
@@ -96,7 +121,9 @@ fn detect_black_bars(rgb_img: &RgbImage, params: &VideoCropParams) -> BlackBarRe
 
     let mut right_pos = width;
     for x in (0..width).rev() {
-        let black_pixels = (0..height).filter(|&y| is_pixel_black(rgb_img, x, y, params.black_pixel_threshold)).count();
+        let black_pixels = (0..height)
+            .filter(|&y| is_pixel_black(samples, width, x, y, params.black_pixel_threshold))
+            .count();
         if (black_pixels as f32 / height as f32) < min_percentage {
             right_pos = x + 1;
             break;
@@ -109,7 +136,9 @@ fn detect_black_bars(rgb_img: &RgbImage, params: &VideoCropParams) -> BlackBarRe
 
     let mut top_crop = 0u32;
     for y in 0..height {
-        let black_pixels = (0..width).filter(|&x| is_pixel_black(rgb_img, x, y, params.black_pixel_threshold)).count();
+        let black_pixels = (0..width)
+            .filter(|&x| is_pixel_black(samples, width, x, y, params.black_pixel_threshold))
+            .count();
         if (black_pixels as f32 / width as f32) < min_percentage {
             break;
         }
@@ -118,7 +147,9 @@ fn detect_black_bars(rgb_img: &RgbImage, params: &VideoCropParams) -> BlackBarRe
 
     let mut bottom_pos = height;
     for y in (0..height).rev() {
-        let black_pixels = (0..width).filter(|&x| is_pixel_black(rgb_img, x, y, params.black_pixel_threshold)).count();
+        let black_pixels = (0..width)
+            .filter(|&x| is_pixel_black(samples, width, x, y, params.black_pixel_threshold))
+            .count();
         if (black_pixels as f32 / width as f32) < min_percentage {
             bottom_pos = y + 1;
             break;
@@ -141,12 +172,12 @@ fn analyze_black_bars<F>(
     duration: f32,
     get_frame: &F,
     stop_flag: &Arc<AtomicBool>,
-    first_frame: &RgbImage,
+    first_frame: &Image,
     params: &VideoCropParams,
     path: &Path,
 ) -> Option<Result<Option<Rectangle>, String>>
 where
-    F: Fn(f32) -> Result<RgbImage, String>,
+    F: Fn(f32) -> Result<Image, String>,
 {
     if stop_flag.load(Ordering::Relaxed) {
         return None;
@@ -180,7 +211,7 @@ where
                 )));
             }
         };
-        if tmp_frame.dimensions() != first_frame.dimensions() {
+        if (tmp_frame.width(), tmp_frame.height()) != (first_frame.width(), first_frame.height()) {
             return Some(Err(flc!(
                 "core_frame_dimensions_mismatch",
                 timestamp = timestamp,
@@ -216,21 +247,21 @@ where
     }
 }
 
-fn diff_between_dynamic_images(img_original: &RgbImage, mut consumed_temp_img: RgbImage) -> RgbImage {
+fn diff_between_dynamic_images(img_original: &Image, mut consumed_temp_img: Image) -> Image {
     assert_eq!(
-        img_original.dimensions(),
-        consumed_temp_img.dimensions(),
+        (img_original.width(), img_original.height()),
+        (consumed_temp_img.width(), consumed_temp_img.height()),
         "Image dimensions do not match for diffing (critical algorithm error, please report an issue)"
     );
-    img_original.pixels().zip(consumed_temp_img.pixels_mut()).for_each(|(img_original_pixel, consumed_pixel)| {
-        consumed_pixel
-            .0
-            .iter_mut()
-            .zip(img_original_pixel.0.iter())
-            .for_each(|(consumed_channel, &original_channel)| {
-                *consumed_channel = original_channel.abs_diff(*consumed_channel);
-            });
-    });
+    let consumed_samples = consumed_temp_img
+        .as_u8_mut()
+        .expect("Frames extracted by ffmpeg are always 8-bit RGB");
+    consumed_samples
+        .iter_mut()
+        .zip(rgb_samples(img_original))
+        .for_each(|(consumed_channel, &original_channel)| {
+            *consumed_channel = original_channel.abs_diff(*consumed_channel);
+        });
     consumed_temp_img
 }
 
@@ -238,12 +269,12 @@ fn analyze_static_image_parts<F>(
     duration: f32,
     get_frame: &F,
     stop_flag: &Arc<AtomicBool>,
-    first_frame: &RgbImage,
+    first_frame: &Image,
     params: &VideoCropParams,
     path: &Path,
 ) -> Option<Result<Option<Rectangle>, String>>
 where
-    F: Fn(f32) -> Result<RgbImage, String>,
+    F: Fn(f32) -> Result<Image, String>,
 {
     if stop_flag.load(Ordering::Relaxed) {
         return None;
@@ -271,7 +302,7 @@ where
                 )));
             }
         };
-        if tmp_frame.dimensions() != first_frame.dimensions() {
+        if (tmp_frame.width(), tmp_frame.height()) != (first_frame.width(), first_frame.height()) {
             return Some(Err(flc!(
                 "core_frame_dimensions_mismatch",
                 timestamp = timestamp,
@@ -279,7 +310,7 @@ where
                 first_h = first_frame.height()
             )));
         }
-        let dynamic_image_diff: RgbImage = diff_between_dynamic_images(first_frame, tmp_frame);
+        let dynamic_image_diff: Image = diff_between_dynamic_images(first_frame, tmp_frame);
 
         match detect_black_bars(&dynamic_image_diff, params) {
             BlackBarResult::FullBlackImage => {
@@ -313,61 +344,80 @@ fn extract_video_metadata_for_crop(entry: &mut VideoCropEntry) -> Result<(u32, u
     let metadata = match VideoMetadata::from_path(&entry.path) {
         Ok(metadata) => metadata,
         Err(e) => {
-            entry.error = Some(format!("Failed to get video metadata for file \"{}\": {}", entry.path.to_string_lossy(), e));
+            entry.error = Some(format!(
+                "Failed to get video metadata for file \"{}\": {}",
+                entry.path.to_string_lossy(),
+                e
+            ));
             return Err(());
         }
     };
 
     let Some(current_codec) = metadata.codec.clone() else {
-        entry.error = Some(format!("Failed to get video codec from metadata for file \"{}\"", entry.path.to_string_lossy()));
+        entry.error = Some(format!(
+            "Failed to get video codec from metadata for file \"{}\"",
+            entry.path.to_string_lossy()
+        ));
         return Err(());
     };
 
     entry.codec = current_codec;
 
-    let (width, height) = match (metadata.width, metadata.height) {
-        (Some(width), Some(height)) => {
-            entry.width = width;
-            entry.height = height;
-            (width, height)
-        }
-        _ => {
-            entry.error = Some(format!("Failed to get video dimensions from metadata for file \"{}\"", entry.path.to_string_lossy()));
-            return Err(());
-        }
+    let (width, height) = if let (Some(width), Some(height)) = (metadata.width, metadata.height) {
+        entry.width = width;
+        entry.height = height;
+        (width, height)
+    } else {
+        entry.error = Some(format!(
+            "Failed to get video dimensions from metadata for file \"{}\"",
+            entry.path.to_string_lossy()
+        ));
+        return Err(());
     };
 
     let Some(duration) = metadata.duration else {
-        entry.error = Some(format!("Failed to get video duration from metadata, for file \"{}\"", entry.path.to_string_lossy()));
+        entry.error = Some(format!(
+            "Failed to get video duration from metadata, for file \"{}\"",
+            entry.path.to_string_lossy()
+        ));
         return Err(());
     };
 
     entry.duration = duration;
+    entry.bitrate = metadata.bitrate;
 
     let fps = metadata.fps.unwrap_or(25.0);
 
     Ok((width, height, duration, fps))
 }
 
-pub fn check_video_crop(mut entry: VideoCropEntry, params: &VideoCropParams, stop_flag: &Arc<AtomicBool>) -> Option<VideoCropEntry> {
+pub fn check_video_crop(
+    mut entry: VideoCropEntry,
+    params: &VideoCropParams,
+    stop_flag: &Arc<AtomicBool>,
+) -> Option<VideoCropEntry> {
     let Ok((_width, _height, duration, _fps)) = extract_video_metadata_for_crop(&mut entry) else {
         return Some(entry);
     };
 
     let video_path = entry.path.clone();
-    let get_frame = |timestamp: f32| -> Result<RgbImage, String> { extract_frame_ffmpeg(&video_path, timestamp, None) };
+    let get_frame = |timestamp: f32| -> Result<Image, String> { extract_frame_ffmpeg(&video_path, timestamp, None) };
 
     // TODO - metadata are broken? Not proper?
     // Metadata shows different dimensions than actual frames extracted - quite strange, probably rotated data -
     let first_frame = match get_frame(0.0) {
         Ok(frame) => frame,
         Err(e) => {
-            entry.error = Some(format!("Failed to extract first frame for video \"{}\": {}", entry.path.to_string_lossy(), e));
+            entry.error = Some(format!(
+                "Failed to extract first frame for video \"{}\": {}",
+                entry.path.to_string_lossy(),
+                e
+            ));
             return Some(entry);
         }
     };
 
-    let (width, height) = first_frame.dimensions();
+    let (width, height) = (first_frame.width(), first_frame.height());
     entry.height = height;
     entry.width = width;
 
@@ -384,7 +434,14 @@ pub fn check_video_crop(mut entry: VideoCropEntry, params: &VideoCropParams, sto
     }
 
     match params.crop_detect {
-        VideoCroppingMechanism::BlackBars => match analyze_black_bars(duration as f32, &get_frame, stop_flag, &first_frame, params, &entry.path) {
+        VideoCroppingMechanism::BlackBars => match analyze_black_bars(
+            duration as f32,
+            &get_frame,
+            stop_flag,
+            &first_frame,
+            params,
+            &entry.path,
+        ) {
             Some(Ok(Some(rectangle))) => {
                 rectangle.validate_image_size(width, height);
                 entry.new_image_dimensions = (rectangle.left, rectangle.top, rectangle.right, rectangle.bottom);
@@ -397,7 +454,14 @@ pub fn check_video_crop(mut entry: VideoCropEntry, params: &VideoCropParams, sto
             }
             None => return None,
         },
-        VideoCroppingMechanism::StaticContent => match analyze_static_image_parts(duration as f32, &get_frame, stop_flag, &first_frame, params, &entry.path) {
+        VideoCroppingMechanism::StaticContent => match analyze_static_image_parts(
+            duration as f32,
+            &get_frame,
+            stop_flag,
+            &first_frame,
+            params,
+            &entry.path,
+        ) {
             Some(Ok(Some(rectangle))) => {
                 rectangle.validate_image_size(width, height);
                 entry.new_image_dimensions = (rectangle.left, rectangle.top, rectangle.right, rectangle.bottom);
@@ -414,7 +478,12 @@ pub fn check_video_crop(mut entry: VideoCropEntry, params: &VideoCropParams, sto
     Some(entry)
 }
 
-pub fn fix_video_crop(video_path: &Path, params: &VideoCropSingleFixParams, stop_flag: &Arc<AtomicBool>, current_codec: &str) -> Result<(), String> {
+pub fn fix_video_crop(
+    video_path: &Path,
+    params: &VideoCropSingleFixParams,
+    stop_flag: &Arc<AtomicBool>,
+    current_codec: &str,
+) -> Result<(), String> {
     if stop_flag.load(Ordering::Relaxed) {
         return Err("Video processing was stopped by user".to_string());
     }
@@ -422,7 +491,13 @@ pub fn fix_video_crop(video_path: &Path, params: &VideoCropSingleFixParams, stop
     let (left, top, right, bottom) = params.crop_rectangle;
 
     if left >= right || top >= bottom {
-        return Err(flc!("core_invalid_crop_rectangle", left = left, top = top, right = right, bottom = bottom));
+        return Err(flc!(
+            "core_invalid_crop_rectangle",
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom
+        ));
     }
 
     let crop_width = right - left;
@@ -437,14 +512,22 @@ pub fn fix_video_crop(video_path: &Path, params: &VideoCropSingleFixParams, stop
     let temp_output = video_path.with_extension(format!("czkawka_cropped_{crop_type_suffix}.{extension}"));
 
     let mut command = Command::new("ffmpeg");
-    command.arg("-i").arg(video_path).arg("-vf").arg(format!("crop={crop_width}:{crop_height}:{left}:{top}"));
+    command
+        .arg("-i")
+        .arg(video_path)
+        .arg("-vf")
+        .arg(format!("crop={crop_width}:{crop_height}:{left}:{top}"));
 
     match (params.target_codec, params.quality) {
         (None, None) => {
             // Do nothing, do not convert video to different codec
         }
         (Some(target_codec), Some(quality)) => {
-            command.arg("-c:v").arg(target_codec.as_str()).arg("-crf").arg(quality.to_string());
+            command
+                .arg("-c:v")
+                .arg(target_codec.as_str())
+                .arg("-crf")
+                .arg(quality.to_string());
         }
         _ => {
             return Err("Both target_codec and quality must be specified together".to_string());
@@ -461,7 +544,11 @@ pub fn fix_video_crop(video_path: &Path, params: &VideoCropSingleFixParams, stop
         }
         Some(Err(e)) => {
             let _ = std::fs::remove_file(&temp_output);
-            return Err(flc!("core_failed_to_crop_video_file", file = video_path.to_string_lossy(), reason = e));
+            return Err(flc!(
+                "core_failed_to_crop_video_file",
+                file = video_path.to_string_lossy(),
+                reason = e
+            ));
         }
         Some(Ok(output)) => {
             if !output.status.success() {
@@ -471,7 +558,11 @@ pub fn fix_video_crop(video_path: &Path, params: &VideoCropSingleFixParams, stop
                         Some(target_codec) => target_codec.as_ffprobe_codec_name(),
                         None => current_codec,
                     };
-                    return Err(flc!("core_ffmpeg_unknown_encoder", file = video_path.to_string_lossy(), encoder = missing_codec));
+                    return Err(flc!(
+                        "core_ffmpeg_unknown_encoder",
+                        file = video_path.to_string_lossy(),
+                        encoder = missing_codec
+                    ));
                 }
                 error!(
                     "FFmpeg failed to crop video \"{}\" with status {}. Stdout: {}, Stderr: {}",
@@ -492,7 +583,10 @@ pub fn fix_video_crop(video_path: &Path, params: &VideoCropSingleFixParams, stop
 
     if !temp_output.exists() {
         error!("Cropped video file was not created: {temp_output:?}");
-        return Err(flc!("core_cropped_video_not_created", temp = format!("{:?}", temp_output)));
+        return Err(flc!(
+            "core_cropped_video_not_created",
+            temp = format!("{:?}", temp_output)
+        ));
     }
 
     if params.overwrite_original {
@@ -504,10 +598,9 @@ pub fn fix_video_crop(video_path: &Path, params: &VideoCropSingleFixParams, stop
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, atomic::AtomicBool};
 
-    use image::RgbImage;
+    use imagia::ColorType;
 
     use super::*;
 
@@ -525,41 +618,67 @@ mod tests {
         }
     }
 
-    fn create_colored_frame(width: u32, height: u32, r: u8, g: u8, b: u8) -> RgbImage {
-        let mut img = RgbImage::new(width, height);
-        for pixel in img.pixels_mut() {
-            *pixel = image::Rgb([r, g, b]);
-        }
-        img
+    fn create_frame(width: u32, height: u32, pixel_at: impl Fn(u32, u32) -> [u8; 3]) -> Image {
+        let samples = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| pixel_at(x, y))
+            .collect();
+        Image::from_u8(width, height, ColorType::Rgb, samples).unwrap()
     }
 
-    fn create_frame_with_black_bars(width: u32, height: u32, bar_size: u32) -> RgbImage {
-        let mut img = RgbImage::new(width, height);
-        for (x, y, pixel) in img.enumerate_pixels_mut() {
+    fn create_colored_frame(width: u32, height: u32, r: u8, g: u8, b: u8) -> Image {
+        create_frame(width, height, |_, _| [r, g, b])
+    }
+
+    fn create_frame_with_black_bars(width: u32, height: u32, bar_size: u32) -> Image {
+        create_frame(width, height, |x, y| {
             if x < bar_size || x >= width - bar_size || y < bar_size || y >= height - bar_size {
-                *pixel = image::Rgb([0, 0, 0]);
+                [0, 0, 0]
             } else {
-                *pixel = image::Rgb([100, 150, 200]);
+                [100, 150, 200]
             }
-        }
-        img
+        })
     }
 
     #[test]
     fn test_is_pixel_black() {
         let params = default_test_params();
 
-        let black_img = RgbImage::from_pixel(10, 10, image::Rgb([0, 0, 0]));
-        assert!(is_pixel_black(&black_img, 5, 5, params.black_pixel_threshold));
+        let black_img = create_frame(10, 10, |_, _| [0, 0, 0]);
+        assert!(is_pixel_black(
+            rgb_samples(&black_img),
+            10,
+            5,
+            5,
+            params.black_pixel_threshold
+        ));
 
-        let light_gray_img = RgbImage::from_pixel(10, 10, image::Rgb([20, 20, 20]));
-        assert!(is_pixel_black(&light_gray_img, 5, 5, params.black_pixel_threshold));
+        let light_gray_img = create_frame(10, 10, |_, _| [20, 20, 20]);
+        assert!(is_pixel_black(
+            rgb_samples(&light_gray_img),
+            10,
+            5,
+            5,
+            params.black_pixel_threshold
+        ));
 
-        let dark_gray_img = RgbImage::from_pixel(10, 10, image::Rgb([21, 21, 21]));
-        assert!(!is_pixel_black(&dark_gray_img, 5, 5, params.black_pixel_threshold));
+        let dark_gray_img = create_frame(10, 10, |_, _| [21, 21, 21]);
+        assert!(!is_pixel_black(
+            rgb_samples(&dark_gray_img),
+            10,
+            5,
+            5,
+            params.black_pixel_threshold
+        ));
 
-        let white_img = RgbImage::from_pixel(10, 10, image::Rgb([255, 255, 255]));
-        assert!(!is_pixel_black(&white_img, 5, 5, params.black_pixel_threshold));
+        let white_img = create_frame(10, 10, |_, _| [255, 255, 255]);
+        assert!(!is_pixel_black(
+            rgb_samples(&white_img),
+            10,
+            5,
+            5,
+            params.black_pixel_threshold
+        ));
     }
 
     #[test]
@@ -579,7 +698,11 @@ mod tests {
             assert!(rect.left >= 15 && rect.left <= 25, "Left crop: {}", rect.left);
             assert!(rect.top >= 15 && rect.top <= 25, "Top crop: {}", rect.top);
             assert!(rect.right >= 175 && rect.right <= 185, "Right position: {}", rect.right);
-            assert!(rect.bottom >= 175 && rect.bottom <= 185, "Bottom position: {}", rect.bottom);
+            assert!(
+                rect.bottom >= 175 && rect.bottom <= 185,
+                "Bottom position: {}",
+                rect.bottom
+            );
         } else {
             panic!("Expected BlackBarsDetected, got {result:?}");
         }
@@ -628,7 +751,7 @@ mod tests {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let duration = 10.0;
 
-        let get_frame = |_timestamp: f32| -> Result<RgbImage, String> { Ok(create_frame_with_black_bars(200, 200, 20)) };
+        let get_frame = |_timestamp: f32| -> Result<Image, String> { Ok(create_frame_with_black_bars(200, 200, 20)) };
 
         let result = analyze_black_bars(
             duration,
@@ -647,7 +770,8 @@ mod tests {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let duration = 10.0;
 
-        let get_frame = |_timestamp: f32| -> Result<RgbImage, String> { Ok(create_colored_frame(200, 200, 100, 150, 200)) };
+        let get_frame =
+            |_timestamp: f32| -> Result<Image, String> { Ok(create_colored_frame(200, 200, 100, 150, 200)) };
 
         let result = analyze_black_bars(
             duration,
@@ -666,7 +790,7 @@ mod tests {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let duration = 10.0;
 
-        let get_frame = |timestamp: f32| -> Result<RgbImage, String> {
+        let get_frame = |timestamp: f32| -> Result<Image, String> {
             if timestamp < 5.0 {
                 Ok(create_frame_with_black_bars(200, 200, 20))
             } else {
@@ -691,7 +815,7 @@ mod tests {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let duration = 10.0;
 
-        let get_frame = |timestamp: f32| -> Result<RgbImage, String> {
+        let get_frame = |timestamp: f32| -> Result<Image, String> {
             if timestamp < 3.0 {
                 Ok(create_frame_with_black_bars(200, 200, 20))
             } else if timestamp < 7.0 {
@@ -732,30 +856,32 @@ mod tests {
 
         for (width, height, desc) in test_cases {
             // Test 1: All black image
-            let mut all_black = RgbImage::new(width, height);
-            for pixel in all_black.pixels_mut() {
-                *pixel = image::Rgb([0, 0, 0]);
-            }
+            let all_black = create_frame(width, height, |_, _| [0, 0, 0]);
             let result = detect_black_bars(&all_black, &params);
-            assert!(matches!(result, BlackBarResult::FullBlackImage), "All black image should return FullBlackImage for {desc}");
+            assert!(
+                matches!(result, BlackBarResult::FullBlackImage),
+                "All black image should return FullBlackImage for {desc}"
+            );
 
             // Test 2: All white image
-            let mut all_white = RgbImage::new(width, height);
-            for pixel in all_white.pixels_mut() {
-                *pixel = image::Rgb([255, 255, 255]);
-            }
+            let all_white = create_frame(width, height, |_, _| [255, 255, 255]);
             let result = detect_black_bars(&all_white, &params);
-            assert!(matches!(result, BlackBarResult::NoBlackBars), "All white image should return NoBlackBars for {desc}");
+            assert!(
+                matches!(result, BlackBarResult::NoBlackBars),
+                "All white image should return NoBlackBars for {desc}"
+            );
 
             // Test 4: Checkerboard pattern (no black bars)
             if width > 4 && height > 4 {
-                let mut checkerboard = RgbImage::new(width, height);
-                for (x, y, pixel) in checkerboard.enumerate_pixels_mut() {
+                let checkerboard = create_frame(width, height, |x, y| {
                     let color = if (x + y) % 2 == 0 { 255 } else { 0 };
-                    *pixel = image::Rgb([color, color, color]);
-                }
+                    [color, color, color]
+                });
                 let result = detect_black_bars(&checkerboard, &params);
-                assert!(matches!(result, BlackBarResult::NoBlackBars), "Checkerboard should return NoBlackBars for {desc}");
+                assert!(
+                    matches!(result, BlackBarResult::NoBlackBars),
+                    "Checkerboard should return NoBlackBars for {desc}"
+                );
             }
         }
     }

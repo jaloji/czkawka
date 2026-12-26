@@ -2,30 +2,6 @@ pub const DEFAULT_THREAD_SIZE: usize = 8 * 1024 * 1024; // 8 MB
 pub const DEFAULT_WORKER_THREAD_SIZE: usize = 4 * 1024 * 1024; // 4 MB
 pub const VIDEO_RESOLUTION_LIMIT: u32 = 16 * 1024; // Cap so width * height fits in i32 (the GUI stores the product as i32; larger values would overflow).
 
-pub const RAW_IMAGE_EXTENSIONS: &[&str] = &[
-    "ari", "cr3", "cr2", "crw", "erf", "raf", "3fr", "kdc", "dcs", "dcr", "iiq", "mos", "mef", "mrw", "nef", "nrw", "orf", "rw2", "pef", "srw", "arw", "srf", "sr2",
-];
-#[cfg(feature = "libavif")]
-pub const IMAGE_RS_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "bmp", "tiff", "tif", "tga", "ff", "jif", "jfi", "webp", "gif", "ico", "exr", "qoi", "jxl", "avif",
-];
-#[cfg(not(feature = "libavif"))]
-pub const IMAGE_RS_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "bmp", "tiff", "tif", "tga", "ff", "jif", "jfi", "webp", "gif", "ico", "exr", "qoi", "jxl",
-];
-#[cfg(feature = "libavif")]
-pub const IMAGE_RS_SIMILAR_IMAGES_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tiff", "tif", "tga", "ff", "jif", "jfi", "bmp", "webp", "exr", "qoi", "jxl", "avif"];
-#[cfg(not(feature = "libavif"))]
-pub const IMAGE_RS_SIMILAR_IMAGES_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tiff", "tif", "tga", "ff", "jif", "jfi", "bmp", "webp", "exr", "qoi", "jxl"];
-#[cfg(feature = "libavif")]
-pub const IMAGE_RS_BROKEN_FILES_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "tiff", "tif", "tga", "ff", "jif", "jfi", "gif", "bmp", "ico", "jfif", "jpe", "pnz", "dib", "webp", "exr", "avif", "jxl",
-];
-#[cfg(not(feature = "libavif"))]
-pub const IMAGE_RS_BROKEN_FILES_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "tiff", "tif", "tga", "ff", "jif", "jfi", "gif", "bmp", "ico", "jfif", "jpe", "pnz", "dib", "webp", "exr", "jxl",
-];
-pub const HEIC_EXTENSIONS: &[&str] = &["heif", "heifs", "heic", "heics", "avci", "avcs", "hif"];
 pub const ZIP_FILES_EXTENSIONS: &[&str] = &["zip", "jar"];
 pub const SEVENZ_FILES_EXTENSIONS: &[&str] = &["7z"];
 pub const GZ_FILES_EXTENSIONS: &[&str] = &["gz", "tgz"];
@@ -44,15 +20,15 @@ pub const XZ_FILES_EXTENSIONS: &[&str] = &["xz", "txz"];
 pub const PDF_FILES_EXTENSIONS: &[&str] = &["pdf"];
 // Extensions lofty-rs can read tags from (see lofty::file::EXTENSIONS).
 pub const AUDIO_FILES_TAGS_EXTENSIONS: &[&str] = &[
-    "mp3", "mp2", "mp1", "flac", "wav", "wave", "ogg", "oga", "opus", "aac", "wma", "aiff", "aif", "afc", "aifc", "m4a", "m4b", "m4p", "mp4a", "mp2a", "mpga", "m3a", "ape", "wv",
-    "mpc", "spx", "weba", "pcm",
+    "mp3", "mp2", "mp1", "flac", "wav", "wave", "ogg", "oga", "opus", "aac", "wma", "aiff", "aif", "afc", "aifc",
+    "m4a", "m4b", "m4p", "mp4a", "mp2a", "mpga", "m3a", "ape", "wv", "mpc", "spx", "weba", "pcm",
 ];
 // Extensions symphonia can decode (features = "all": ogg/isomp4/mkv/aiff/wav/caf; codecs aac/alac/flac/mp1-3/pcm/vorbis).
 // No opus (codec absent), no wma (ASF format absent - files would be falsely flagged as broken).
 pub const AUDIO_FILES_CONTENT_EXTENSIONS: &[&str] = &[
     "mp3", "mp2", "mp1", "mp2a", "mpga", "m3a", "flac", "wav", "wave", "pcm", "ogg",
     "oga", // Vorbis works; OGG Opus returns UnsupportedCodec which broken_files treats as not-broken
-    "aac", "m4a", "m4b", "m4p", "mp4a", "aiff", "aif", "aifc", "weba",
+    "aac", "m4a", "m4b", "m4p", "mp4a", "aiff", "aif", "aifc", "weba", "mka", "caf",
 ];
 pub const VIDEO_FILES_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "avi", "mov", "webm", "flv", "wmv", // Popular
@@ -65,7 +41,11 @@ pub const VIDEO_FILES_EXTENSIONS: &[&str] = &[
     "amv", "drc", "gifv", "smk", "bik", // Older / games
 ];
 
-pub const TEXT_FILES_EXTENSIONS: &[&str] = &["txt", "md", "csv", "log", "ini", "json", "xml", "yaml", "yml", "toml", "doc", "docx", "rtf", "odt"];
+pub const TEXT_FILES_EXTENSIONS: &[&str] = &[
+    "txt", "md", "csv", "log", "ini", "json", "xml", "yaml", "yml", "toml", "doc", "docx", "rtf", "odt",
+];
 
 // "dng" - is theoretically a tiff file, but little_exif have problem with saving metadata to it
-pub const EXIF_FILES_EXTENSIONS: &[&str] = &["jpg", "jpeg", "jfif", "png", "tiff", "tif", "avif", "jxl", "webp", "heic", "heif"];
+pub const EXIF_FILES_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jfif", "png", "tiff", "tif", "avif", "jxl", "webp", "heic", "heif",
+];

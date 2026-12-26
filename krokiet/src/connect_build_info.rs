@@ -1,11 +1,11 @@
-use czkawka_core::common::build_runtime_info::BuildRuntimeInfo;
-use czkawka_core::common::consts::{HEIC_EXTENSIONS, RAW_IMAGE_EXTENSIONS};
-use czkawka_core::common::image::get_dynamic_image_from_path;
+use czkawka_core::common::{build_runtime_info::BuildRuntimeInfo, image::load_image_from_path};
 use rfd::FileDialog;
 use slint::ComponentHandle;
 
-use crate::connect_rfd::{hide_file_dialog_overlay, show_file_dialog_overlay};
-use crate::{Callabler, GuiState, MainWindow};
+use crate::{
+    Callabler, GuiState, MainWindow,
+    connect_rfd::{hide_file_dialog_overlay, show_file_dialog_overlay},
+};
 
 pub(crate) fn apply_build_info(app: &MainWindow) {
     set_all_build_info_properties(&app.global::<GuiState>(), &BuildRuntimeInfo::get());
@@ -92,29 +92,18 @@ fn connect_test_image_file(app: &MainWindow) {
                     return;
                 }
                 Some(path) => {
-                    let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-                    let decoder = if RAW_IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-                        if cfg!(feature = "libraw") { "LibRAW" } else { "rawler" }
-                    } else if HEIC_EXTENSIONS.contains(&ext.as_str()) {
-                        "libheif"
-                    } else if ext == "avif" {
-                        if cfg!(feature = "libavif") { "libavif" } else { "image-rs" }
-                    } else {
-                        "image-rs"
-                    };
-
-                    match get_dynamic_image_from_path(&path.to_string_lossy(), None) {
+                    let file_name = path.file_name().map_or_default(|n| n.to_string_lossy().to_string());
+                    match load_image_from_path(&path.to_string_lossy(), None) {
                         Ok(loaded) => {
                             let text = format!(
-                                "OK - {file_name} - {}x{} {:?} - {decoder}",
+                                "OK - {file_name} - {}x{} {:?} - imagia",
                                 loaded.original_width,
                                 loaded.original_height,
                                 loaded.image.color(),
                             );
                             (text, true)
                         }
-                        Err(e) => (format!("Error - {file_name} - {e} - decoder: {decoder}"), false),
+                        Err(e) => (format!("Error - {file_name} - {e} - decoder: imagia"), false),
                     }
                 }
             };
@@ -132,13 +121,6 @@ fn connect_test_image_file(app: &MainWindow) {
 }
 
 fn set_all_build_info_properties(gs: &GuiState, info: &BuildRuntimeInfo) {
-    gs.set_build_info_heif_build(info.heif_build);
-    gs.set_build_info_libraw_build(info.libraw_build);
-    gs.set_build_info_libavif_build(info.libavif_build);
-    gs.set_build_info_heif_runtime_hevc(info.heif_runtime_hevc);
-    gs.set_build_info_heif_runtime_av1(info.heif_runtime_av1);
-    gs.set_build_info_libraw_runtime(info.libraw_runtime);
-    gs.set_build_info_libavif_runtime(info.libavif_runtime);
     gs.set_build_info_ffmpeg_runtime(info.ffmpeg_runtime);
     gs.set_build_info_ffprobe_runtime(info.ffprobe_runtime);
     gs.set_build_info_probes_complete(info.probes_complete);

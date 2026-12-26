@@ -1,13 +1,18 @@
-use std::fs;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::{
+    fs,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use tempfile::TempDir;
 
-use crate::common::model::{CheckingMethod, HashType};
-use crate::common::tool_data::CommonData;
-use crate::common::traits::Search;
-use crate::tools::duplicate::{DuplicateFinder, DuplicateFinderParameters};
+use crate::{
+    common::{
+        model::{CheckingMethod, HashType},
+        tool_data::CommonData,
+        traits::Search,
+    },
+    tools::duplicate::{DuplicateFinder, DuplicateFinderParameters},
+};
 
 #[test]
 fn test_find_duplicates_by_hash() {
@@ -32,7 +37,10 @@ fn test_find_duplicates_by_hash() {
 
     let info = finder.get_information();
     assert_eq!(info.number_of_groups_by_hash, 1, "Should find 1 group of duplicates");
-    assert_eq!(info.number_of_duplicated_files_by_hash, 1, "Should find 1 duplicate file");
+    assert_eq!(
+        info.number_of_duplicated_files_by_hash, 1,
+        "Should find 1 duplicate file"
+    );
 }
 
 #[test]
@@ -58,7 +66,10 @@ fn test_find_duplicates_by_size() {
 
     let info = finder.get_information();
     assert_eq!(info.number_of_groups_by_size, 1, "Should find 1 group by size");
-    assert_eq!(info.number_of_duplicated_files_by_size, 1, "Should find 1 duplicate by size");
+    assert_eq!(
+        info.number_of_duplicated_files_by_size, 1,
+        "Should find 1 duplicate by size"
+    );
 }
 
 #[test]
@@ -88,7 +99,43 @@ fn test_find_duplicates_by_name() {
 
     let info = finder.get_information();
     assert_eq!(info.number_of_groups_by_name, 1, "Should find 1 group by name");
-    assert_eq!(info.number_of_duplicated_files_by_name, 1, "Should find 1 duplicate by name");
+    assert_eq!(
+        info.number_of_duplicated_files_by_name, 1,
+        "Should find 1 duplicate by name"
+    );
+}
+
+#[test]
+fn test_find_duplicates_by_name_with_reference_folder_inside_included_folder() {
+    let temp_dir = TempDir::new().unwrap();
+    let path = temp_dir.path();
+
+    // Uppercase letters matter on Windows, where reference paths are stored lowercased
+    let reference_dir = path.join("ReferenceDir");
+    let other_dir = path.join("OtherDir");
+    fs::create_dir(&reference_dir).unwrap();
+    fs::create_dir(&other_dir).unwrap();
+
+    fs::write(reference_dir.join("Duplicate.txt"), b"content1").unwrap();
+    fs::write(other_dir.join("Duplicate.txt"), b"content2").unwrap();
+
+    let params = DuplicateFinderParameters::new(CheckingMethod::Name, HashType::Blake3, false, 0, 0, true);
+
+    let mut finder = DuplicateFinder::new(params);
+    finder.set_recursive_search(true);
+    finder.set_included_paths(vec![path.to_path_buf()]);
+    finder.set_reference_paths(vec![reference_dir]);
+    finder.set_minimal_file_size(0);
+    finder.set_use_cache(false);
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    finder.search(&stop_flag, None);
+
+    let info = finder.get_information();
+    assert_eq!(info.number_of_groups_by_name, 1, "Should find 1 group by name");
+    assert_eq!(
+        info.number_of_duplicated_files_by_name, 1,
+        "Should find 1 duplicate by name"
+    );
 }
 
 #[test]
@@ -138,5 +185,17 @@ fn test_lost_space_calculation() {
     finder.search(&stop_flag, None);
 
     let info = finder.get_information();
-    assert_eq!(info.lost_space_by_hash, 200, "Should calculate 200 bytes lost space (2 duplicate files * 100 bytes)");
+    assert_eq!(
+        info.lost_space_by_hash, 200,
+        "Should calculate 200 bytes lost space (2 duplicate files * 100 bytes)"
+    );
+}
+
+#[test]
+fn case_fold_key_matches_german_and_greek_spellings() {
+    use super::core::case_fold_key;
+    assert_eq!(case_fold_key("Straße.txt"), case_fold_key("STRASSE.TXT"));
+    assert_eq!(case_fold_key("κόσμος.txt"), case_fold_key("ΚΌΣΜΟΣ.TXT"));
+    assert_eq!(case_fold_key("ſea.txt"), case_fold_key("SEA.txt"));
+    assert_ne!(case_fold_key("a.txt"), case_fold_key("b.txt"));
 }

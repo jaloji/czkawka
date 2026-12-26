@@ -4,16 +4,17 @@ pub mod core;
 #[cfg(test)]
 mod tests;
 pub mod traits;
+mod xml_encoding;
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::model::FileEntry;
-use crate::common::tool_data::CommonToolData;
-use crate::common::traits::ResultEntry;
+use crate::common::{model::FileEntry, tool_data::CommonToolData, traits::ResultEntry};
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Debug)]
 pub enum CheckedTypesSingle {
@@ -41,7 +42,11 @@ impl BrokenEntry {
     }
 
     pub fn get_error_string(&self) -> String {
-        self.errors.values().filter_map(Option::as_deref).collect::<Vec<_>>().join(", ")
+        self.errors
+            .values()
+            .filter_map(Option::as_deref)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -90,7 +95,7 @@ pub enum TypeOfFile {
 }
 
 bitflags! {
-    #[derive(PartialEq, Copy, Clone, Debug)]
+    #[derive(PartialEq, Eq, Copy, Clone, Debug)]
     pub struct CheckedTypes : u32 {
         const NONE = 0;
 

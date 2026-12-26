@@ -13,8 +13,56 @@ export enum ActiveTab {
     BadNames,
     ExifRemover,
     VideoOptimizer,
+    DiskUsage,
+    FileSearch,
     Settings,
     About
+}
+
+export struct ChangedRows {
+    folders: bool,
+    excluded_items: bool,
+    allowed_extensions: bool,
+    excluded_extensions: bool,
+    file_size: bool,
+    tool_scopes: bool,
+    recursive_search: bool,
+    ignore_other_filesystems: bool,
+    hide_hard_links: bool,
+    thread_number: bool,
+    duplicate_image_preview: bool,
+    duplicate_hash_cache_size: bool,
+    duplicate_use_prehash: bool,
+    duplicate_prehash_cache_size: bool,
+    similar_images_preview: bool,
+    similar_videos_preview: bool,
+    clear_unused_thumbnails: bool,
+    use_cache: bool,
+    save_as_json: bool,
+    delete_outdated_cache: bool,
+}
+
+export struct ToolOwnScope {
+    tab: ActiveTab,
+    text: string,
+}
+
+export enum FolderSetAction {
+    New,
+    Duplicate,
+    Rename,
+    SaveForTool,
+}
+
+export enum ScopeState {
+    Linked,
+    ToolDefault,
+    Changed,
+}
+
+export enum DiskUsageMode {
+    Treemap,
+    Sunburst,
 }
 
 export enum PopupRequest {
@@ -41,11 +89,34 @@ export enum TypeOfOpenedItem {
     ParentItem
 }
 
+export struct ColumnLayout {
+    sizes: [length],
+    weights: [length],
+}
+
 export struct ProgressToSend {
     current_progress: int,
     current_progress_size: int,
     all_progress: int,
     step_name: string,
+}
+
+// Per-tool scan state, owned by Rust (one row per entry of GuiState.tools_model, same order)
+export struct TabScan {
+    running: bool,
+    stop_requested: bool,
+    // Finished while another tab was open and not looked at yet
+    finished_unseen: bool,
+    // Identifies the scan, so late progress messages of a previous scan are ignored
+    scan_id: int,
+    stage_idx: int,
+    // 0 until the first progress message of a scan arrives
+    stage_count: int,
+    stage_indeterminate: bool,
+    stage_fraction: float,
+    progress: ProgressToSend,
+    summary: string,
+    info_text: string,
 }
 
 export struct SingleMainListModel {
@@ -117,6 +188,8 @@ export struct CustomSelectColumnModel {
     // For ColumnType.Int: true means the value is stored as a (Part1, Part2) u64 pair
     // in val_int (e.g. Size, Bitrate); false means it is a plain i32.
     is_pair: bool,
+    // For plain Int columns: the stored value is the displayed one multiplied by this (1 = as is).
+    scale: int,
     enabled: bool,
     filter_value: string,
 }
@@ -130,6 +203,12 @@ export enum SortMode {
 export struct SortModel {
     data: SortMode,
     name: string
+}
+
+export struct ToolVisibilityModel {
+    name: string,
+    tab: ActiveTab,
+    visible: bool
 }
 
 export struct CacheCleaningProgress {
@@ -177,6 +256,11 @@ export struct RowSelectItemsWithShiftRequest {
     end_idx: int,
 }
 
+export struct SelectionAnchor {
+    start_idx: int,
+    last_idx: int,
+}
+
 export struct RenameFileRequest {
     row_idx: int,
     new_name: string,
@@ -193,4 +277,15 @@ export struct CompareImageData {
     checked: bool,
     thumbnail: image,
     flat_idx: int,
+}
+
+export enum SettingsSection {
+    General,
+    WindowLayout,
+    Notifications,
+    Search,
+    Selection,
+    Tools,
+    Thumbnails,
+    Cache,
 }

@@ -1,21 +1,27 @@
-use std::io::Write;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::{
+    io::Write,
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
 
 use crossbeam_channel::Sender;
 use fun_time::fun_time;
 use humansize::{BINARY, format_size};
 
-use crate::common::consts::VIDEO_FILES_EXTENSIONS;
-use crate::common::ffmpeg_utils::check_if_ffprobe_ffmpeg_exists;
-use crate::common::model::{CheckingMethod, WorkContinueStatus};
-use crate::common::progress_data::ProgressData;
-use crate::common::tool_data::{CommonData, CommonToolData, DeleteItemType, DeleteMethod};
-use crate::common::traits::{AllTraits, DebugPrint, DeletingItems, PrintResults, Search};
-use crate::flc;
-use crate::tools::similar_videos::core::{format_bitrate_opt, format_duration_opt};
-use crate::tools::similar_videos::{Info, SimilarVideos, SimilarVideosParameters};
+use crate::{
+    common::{
+        consts::VIDEO_FILES_EXTENSIONS,
+        ffmpeg_utils::ensure_ffmpeg_programs_available,
+        model::{CheckingMethod, WorkContinueStatus},
+        progress_data::ProgressData,
+        tool_data::{CommonData, CommonToolData, DeleteItemType, DeleteMethod},
+        traits::{AllTraits, DebugPrint, DeletingItems, PrintResults, Search},
+    },
+    tools::similar_videos::{
+        Info, SimilarVideos, SimilarVideosParameters,
+        core::{format_bitrate_opt, format_duration_opt},
+    },
+};
 
 impl AllTraits for SimilarVideos {}
 
@@ -30,7 +36,8 @@ impl Search for SimilarVideos {
                 if self.prepare_items(Some(VIDEO_FILES_EXTENSIONS)).is_err() {
                     return;
                 }
-                self.common_data.use_reference_folders = !self.common_data.directories.reference_directories.is_empty() || !self.common_data.directories.reference_files.is_empty();
+                self.common_data.use_reference_folders = !self.common_data.directories.reference_directories.is_empty()
+                    || !self.common_data.directories.reference_files.is_empty();
                 if self.check_for_similar_videos(stop_flag, progress_sender) == WorkContinueStatus::Stop {
                     self.common_data.stopped_search = true;
                     return;
@@ -49,17 +56,15 @@ impl Search for SimilarVideos {
                 }
             } else {
                 // Visual similarity mode (existing behaviour, requires ffmpeg)
-                if !check_if_ffprobe_ffmpeg_exists() {
-                    self.common_data.text_messages.critical = Some(flc!("core_ffmpeg_not_found"));
-                    #[cfg(target_os = "windows")]
-                    self.common_data.text_messages.errors.push(flc!("core_ffmpeg_not_found_windows"));
+                if !ensure_ffmpeg_programs_available(&mut self.common_data.text_messages) {
                     return;
                 }
 
                 if self.prepare_items(Some(VIDEO_FILES_EXTENSIONS)).is_err() {
                     return;
                 }
-                self.common_data.use_reference_folders = !self.common_data.directories.reference_directories.is_empty() || !self.common_data.directories.reference_files.is_empty();
+                self.common_data.use_reference_folders = !self.common_data.directories.reference_directories.is_empty()
+                    || !self.common_data.directories.reference_files.is_empty();
                 if self.check_for_similar_videos(stop_flag, progress_sender) == WorkContinueStatus::Stop {
                     self.common_data.stopped_search = true;
                     return;
@@ -84,13 +89,25 @@ impl Search for SimilarVideos {
 
 impl DeletingItems for SimilarVideos {
     #[fun_time(message = "delete_files", level = "debug")]
-    fn delete_files(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) -> WorkContinueStatus {
+    fn delete_files(
+        &mut self,
+        stop_flag: &Arc<AtomicBool>,
+        progress_sender: Option<&Sender<ProgressData>>,
+    ) -> WorkContinueStatus {
         if self.get_cd().delete_method == DeleteMethod::None {
             return WorkContinueStatus::Continue;
         }
         if self.get_use_reference_folders() {
-            let files_to_delete: Vec<_> = self.similar_referenced_vectors.iter().flat_map(|(_, files)| files.iter().cloned()).collect();
-            return self.delete_simple_elements_and_add_to_messages(stop_flag, progress_sender, DeleteItemType::DeletingFiles(files_to_delete));
+            let files_to_delete: Vec<_> = self
+                .similar_referenced_vectors
+                .iter()
+                .flat_map(|(_, files)| files.iter().cloned())
+                .collect();
+            return self.delete_simple_elements_and_add_to_messages(
+                stop_flag,
+                progress_sender,
+                DeleteItemType::DeletingFiles(files_to_delete),
+            );
         }
         let files_to_delete = self.similar_vectors.clone();
         self.delete_advanced_elements_and_add_to_messages(stop_flag, progress_sender, files_to_delete)
@@ -114,14 +131,17 @@ impl PrintResults for SimilarVideos {
     fn write_results<T: Write>(&self, writer: &mut T) -> std::io::Result<()> {
         self.write_base_search_paths(writer)?;
 
-        fn write_video_entry<T: Write>(writer: &mut T, file_entry: &crate::tools::similar_videos::VideosEntry) -> std::io::Result<()> {
+        fn write_video_entry<T: Write>(
+            writer: &mut T,
+            file_entry: &crate::tools::similar_videos::VideosEntry,
+        ) -> std::io::Result<()> {
             let bitrate = format_bitrate_opt(file_entry.bitrate);
-            let fps = file_entry.fps.map(|e| format!("{e:.2}")).unwrap_or_default();
+            let fps = file_entry.fps.map_or_default(|e| format!("{e:.2}"));
             let codec = file_entry.codec.clone().unwrap_or_default();
             let dimensions = if let (Some(w), Some(h)) = (file_entry.width, file_entry.height) {
                 format!("{w}x{h}")
             } else {
-                "".to_string()
+                String::new()
             };
             let duration = format_duration_opt(file_entry.duration);
 
@@ -139,7 +159,7 @@ impl PrintResults for SimilarVideos {
         }
 
         if !self.similar_vectors.is_empty() {
-            write!(writer, "{} videos which have similar friends\n\n", self.similar_vectors.len())?;
+            write!(writer, "{} groups of similar videos\n\n", self.similar_vectors.len())?;
 
             for struct_similar in &self.similar_vectors {
                 writeln!(
@@ -155,12 +175,16 @@ impl PrintResults for SimilarVideos {
         } else if !self.similar_referenced_vectors.is_empty() {
             write!(
                 writer,
-                "{} videos which have similar friends (path, size, bitrate, fps, codec, dimensions, duration)\n\n",
+                "{} groups of similar videos (path, size, bitrate, fps, codec, dimensions, duration)\n\n",
                 self.similar_referenced_vectors.len()
             )?;
 
             for (fe, struct_similar) in &self.similar_referenced_vectors {
-                writeln!(writer, "Found {} videos which have similar friends", struct_similar.len())?;
+                writeln!(
+                    writer,
+                    "Found {} videos which have similar friends",
+                    struct_similar.len()
+                )?;
                 writeln!(writer)?;
                 write_video_entry(writer, fe)?;
                 for file_entry in struct_similar {

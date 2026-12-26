@@ -13,6 +13,34 @@ tool_same_music = Music Duplicates
 tool_bad_names = Bad Names
 tool_exif_remover = EXIF Data
 tool_similar_videos = Similar Videos (Audio)
+tool_disk_usage = Disk Usage
+home_disk_usage_description = See which folders and files take the most space
+disk_usage_all = All
+disk_usage_others = Other entries ({ $count })
+disk_usage_summary = { $size } in { $files } files
+disk_usage_confirm_delete = Delete "{ $name }"? Folders are deleted with all their contents.
+disk_usage_deleted = Deleted "{ $name }"
+disk_usage_delete_failed = Could not delete "{ $name }": { $error }
+tool_file_search = File Search
+home_file_search_description = Browse, filter and delete every file on the device
+file_search_filter_placeholder = Filter files and folders
+file_search_options = Options
+file_search_regex = Regex
+file_search_case_sensitive = Match case
+file_search_full_path = Full path
+file_search_regex_invalid = Invalid regular expression
+file_search_sort_name = Name
+file_search_sort_size = Size
+file_search_sort_modified = Date
+file_search_sort_path = Folder
+file_search_status = { $shown } of { $total } entries
+file_search_selected = { $count } selected, { $size }
+file_search_confirm_delete = Delete { $files } files and { $directories } folders ({ $size })? Folders are deleted with all their contents.
+file_search_deleted = Deleted { $count } items
+file_search_delete_failed = Could not delete { $count } items: { $error }
+settings_disk_usage_header = DISK USAGE AND FILE SEARCH
+settings_disk_usage_accurate_categories = Detect file types by content
+settings_disk_usage_ignore_excluded_items = Ignore excluded items (measure hidden folders and caches too)
 tool_directories = Directories
 tool_settings = Settings
 
@@ -43,6 +71,9 @@ gallery_label = Gal
 # Selection popup
 selection_popup_title = Select
 select_all = Select all
+edit_cut = Cut
+edit_copy = Copy
+edit_paste = Paste
 select_except_one = Select all except one
 select_except_largest = Select all except largest
 select_except_smallest = Select all except smallest
@@ -90,6 +121,8 @@ settings_use_cache = Use cache
 settings_use_cache_desc = Speeds up subsequent scans (hash/images)
 settings_ignore_hidden = Ignore hidden files
 settings_ignore_hidden_desc = Files and folders starting with '.'
+settings_recursive = Search in subdirectories
+settings_recursive_desc = Also look inside the directories of the chosen ones
 settings_show_notification = Notify when scan finishes
 settings_show_notification_desc = Show a system notification on scan completion
 settings_notify_only_background = Only when in background
@@ -100,8 +133,6 @@ settings_scan_label = SCAN
 settings_filters_label = FILTERS (some tools)
 settings_min_file_size = Min. file size
 settings_max_file_size = Max. file size
-settings_language = Language
-settings_language_restart = Requires app restart
 settings_common_label = COMMON SETTINGS
 settings_excluded_items = EXCLUDED ITEMS (glob patterns, comma separated)
 settings_excluded_items_placeholder = e.g. *.tmp, */.git/*, */node_modules/*
@@ -112,9 +143,7 @@ settings_excluded_extensions_placeholder = e.g. bak, tmp, log
 
 # Settings - Tools section labels
 settings_duplicates_header = DUPLICATES
-settings_check_method_label = COMPARISON METHOD
 settings_check_method = Method
-settings_hash_type_label = HASH TYPE
 settings_hash_type = Hash type
 settings_hash_type_desc = Blake3 is the recommended option; CRC32 has a small chance of false positives
 settings_similar_images_header = SIMILAR IMAGES
@@ -175,9 +204,7 @@ settings_dark_theme_desc = Use dark colour scheme
 diagnostics_header = DIAGNOSTICS
 diagnostics_thumbnails = Thumbnail cache
 diagnostics_app_cache = App cache
-diagnostics_refresh = Refresh
 diagnostics_clear_thumbnails = Clear thumbnails
-diagnostics_open_thumbnails_folder = Open folder
 diagnostics_clear_cache = Clear cache
 diagnostics_open_cache_folder = Open folder
 diagnostics_export_logs = Export logs
@@ -209,14 +236,12 @@ third_party_licenses = Third-party licenses
 licenses_popup_title = Third-party Licenses
 
 # Directories screen
-directories_include_header = Include
 directories_included = Included
 directories_exclude_header = Exclude
 directories_excluded_header = Excluded
 directories_add = Include
 no_paths = No paths - add below
 directories_volume_header = Volumes
-directories_volume_refresh = Refresh
 directories_volume_add = Add
 
 # Bottom navigation
@@ -227,9 +252,6 @@ nav_settings = Settings
 # Status messages set from Rust
 status_ready = Ready
 status_stopped = Stopped
-status_no_results = No results
-status_deleted_selected = Deleted selected
-status_deleted_with_errors = Deleted with errors
 scan_not_started = Scan not started
 found_items_prefix = Found
 found_items_suffix = items
@@ -242,13 +264,10 @@ renamed_errors_suffix = errors
 cleaned_exif_prefix = Cleaned EXIF from
 cleaned_exif_suffix = files
 cleaned_exif_errors_suffix = errors
-rename_error_read_file_name = Cannot read file name
-rename_error_read_directory = Cannot read directory
 and_more_prefix = ...and
 and_more_suffix = more
 
 # Gallery / delete popups
-gallery_delete_button = Delete
 gallery_back = Back
 gallery_confirm_delete = Yes, delete
 deleting_files = Deleting files...
@@ -329,15 +348,12 @@ path_edit_is_dir = Directory
 path_edit_is_file = File
 path_edit_no_newlines = Paths cannot contain newlines - Enter key is not allowed
 
-ctx_menu_title = Open
 ctx_open_file = Open item
 ctx_open_folder = Open parent folder
 dir_open_folder = Open folder
 
 # Compare view
 compare_label = Compare
-compare_loading = Loading images...
-compare_cancelling = Cancelling...
 compare_computing = Computing diff...
 compare_mode_normal = Side
 compare_mode_split = Split

@@ -1,67 +1,68 @@
-use std::env;
+use std::{env, path::PathBuf};
 
-use file_rotate::compression::Compression;
-use file_rotate::suffix::{AppendTimestamp, FileLimit};
-use file_rotate::{ContentLimit, FileRotate};
-use handsome_logger::{ColorChoice, CombinedLogger, ConfigBuilder, FormatText, SharedLogger, TermLogger, TerminalMode, TimeFormat, WriteLogger};
+use handsome_logger::{
+    ActiveOutputs, CombinedLogger, ConfigBuilder, FormatText, Naming, RotationConfig, RotationType, TimeFormat,
+};
 use log::{LevelFilter, Record, info, warn};
 
-use crate::CZKAWKA_VERSION;
-use crate::common::config_cache_path::get_config_cache_path;
-use crate::common::get_all_available_threads;
+use crate::{
+    CZKAWKA_VERSION,
+    common::{config_cache_path::get_config_cache_path, get_all_available_threads},
+};
+
+const MAX_LOG_FILE_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_ROTATED_LOG_FILES: usize = 3;
+
+fn env_flag_enabled(name: &str) -> bool {
+    [Ok("1"), Ok("true")].contains(&env::var(name).as_deref())
+}
+
+fn log_file_path(app_name: &str) -> Option<PathBuf> {
+    if env_flag_enabled("DISABLE_FILE_LOGGING") {
+        return None;
+    }
+    Some(get_config_cache_path()?.cache_folder.join(format!("{app_name}.log")))
+}
 
 pub fn setup_logger(disabled_terminal_printing: bool, app_name: &str, filtering_messages_func: fn(&Record) -> bool) {
     log_panics::init();
 
-    let terminal_log_level = if disabled_terminal_printing && ![Ok("1"), Ok("true")].contains(&env::var("ENABLE_TERMINAL_LOGS_IN_CLI").as_deref()) {
+    let terminal_log_level = if disabled_terminal_printing && !env_flag_enabled("ENABLE_TERMINAL_LOGS_IN_CLI") {
         LevelFilter::Off
     } else {
         LevelFilter::Info
     };
-    let file_log_level = LevelFilter::Debug;
 
     let term_config = ConfigBuilder::default()
         .set_level(terminal_log_level)
         .set_message_filtering(Some(filtering_messages_func))
         .build();
     let file_config = ConfigBuilder::default()
-        .set_level(file_log_level)
-        .set_write_once(true)
+        .set_level(LevelFilter::Debug)
         .set_message_filtering(Some(filtering_messages_func))
         .set_time_format(TimeFormat::DateTimeWithMicro, None)
         .set_format_text(FormatText::DefaultWithThreadFile.get(), None)
         .build();
 
-    let combined_logger = (|| {
-        let Some(config_cache_path) = get_config_cache_path() else {
-            // println!("No config cache path configured, using default config folder");
-            return None;
-        };
-
-        let cache_logs_path = config_cache_path.cache_folder.join(format!("{app_name}.log"));
-
-        let write_rotater = FileRotate::new(
-            &cache_logs_path,
-            AppendTimestamp::default(FileLimit::MaxFiles(3)),
-            ContentLimit::BytesSurpassed(100 * 1024 * 1024),
-            Compression::None,
-            None,
-        );
-
-        let combined_logs: Vec<Box<dyn SharedLogger>> = if [Ok("1"), Ok("true")].contains(&env::var("DISABLE_FILE_LOGGING").as_deref()) {
-            vec![TermLogger::new_from_config(term_config.clone())]
-        } else {
-            vec![TermLogger::new_from_config(term_config.clone()), WriteLogger::new(file_config, write_rotater)]
-        };
-
-        CombinedLogger::init(combined_logs).ok().inspect(|()| {
-            info!("Logging to file \"{}\" and terminal", cache_logs_path.to_string_lossy());
+    let mut builder = CombinedLogger::builder()
+        .terminal(term_config)
+        .fallback_to_terminal(true);
+    let log_path = log_file_path(app_name);
+    if let Some(path) = &log_path {
+        let rotation = RotationConfig::new(RotationType::Size {
+            max_bytes: MAX_LOG_FILE_BYTES,
         })
-    })();
+        .naming(Naming::Timestamp)
+        .max_files(MAX_ROTATED_LOG_FILES);
+        builder = builder.file(file_config, path, rotation);
+    }
 
-    if combined_logger.is_none() {
-        let _ = TermLogger::init(term_config, TerminalMode::Mixed, ColorChoice::Always);
-        info!("Logging to terminal only, file logging is disabled");
+    match (builder.init(), log_path) {
+        (Ok(ActiveOutputs::TerminalAndFile), Some(path)) => {
+            info!("Logging to file \"{}\" and terminal", path.to_string_lossy());
+        }
+        (Ok(_), _) => info!("Logging to terminal only, file logging is disabled"),
+        (Err(e), _) => warn!("Failed to initialize logger: {e}"),
     }
 }
 
@@ -78,7 +79,9 @@ pub fn filtering_messages(record: &Record) -> bool {
         //     return false;
         // }
 
-        ["krokiet", "czkawka", "log_panics", "cedinia"].iter().any(|t| module_path.starts_with(t))
+        ["krokiet", "czkawka", "log_panics", "cedinia"]
+            .iter()
+            .any(|t| module_path.starts_with(t))
     } else {
         true
     }
@@ -97,12 +100,6 @@ pub fn format_version_string(app: &str) -> String {
     let info = os_info::get();
 
     let mut features: Vec<&str> = Vec::new();
-    #[cfg(feature = "heif")]
-    features.push("heif");
-    #[cfg(feature = "libavif")]
-    features.push("libavif");
-    #[cfg(feature = "libraw")]
-    features.push("libraw");
 
     let mut app_cpu_version = "Baseline";
     let mut os_cpu_version = "Baseline";
@@ -150,16 +147,23 @@ pub fn format_version_string(app: &str) -> String {
             }
             Err(e) => {
                 warn!("Cannot get libc version: {e}");
-                "".to_string()
+                String::new()
             }
         };
-        format!(", libc {}{libc_versions_str}", option_env!("CZKAWKA_LIBC").unwrap_or("unknown(cross-compilation?)"))
+        format!(
+            ", libc {}{libc_versions_str}",
+            option_env!("CZKAWKA_LIBC").unwrap_or("unknown(cross-compilation?)")
+        )
     } else {
-        "".to_string()
+        String::new()
     };
 
     let git_commit = env!("CZKAWKA_GIT_COMMIT_SHORT");
-    let official_build = if env!("CZKAWKA_OFFICIAL_BUILD") == "1" { "O" } else { "U" };
+    let official_build = if env!("CZKAWKA_OFFICIAL_BUILD") == "1" {
+        "O"
+    } else {
+        "U"
+    };
     let git_date = env!("CZKAWKA_GIT_COMMIT_DATE");
 
     format!(
@@ -179,9 +183,13 @@ pub fn print_version_mode(app: &str) {
         warn!("You are running debug version of app which is a lot of slower than release version.");
     }
     if option_env!("USING_CRANELIFT").is_some() {
-        warn!("You are running app with cranelift which is intended only for fast compilation, not runtime performance.");
+        warn!(
+            "You are running app with cranelift which is intended only for fast compilation, not runtime performance."
+        );
     }
     if cfg!(panic = "abort") {
-        warn!("You are running app compiled with panic='abort', which may cause panics when processing untrusted data.");
+        warn!(
+            "You are running app compiled with panic='abort', which may cause panics when processing untrusted data."
+        );
     }
 }

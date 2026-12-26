@@ -10,12 +10,15 @@ export component PopupMoveFolders inherits Rectangle {
     private property <length> popup_min_height: 190px;
     in-out property <string> folder_name: "";
     callback show_popup();
+    public function close_popup() {
+        popup_window.close();
+    }
 
     popup_window := PopupBase {
         width: popup_width;
         popup_min_height: popup_min_height;
-        x: (parent.width - popup_width) / 2.0;
-        y: (parent.height - self.height) / 2.0;
+        x: round(((parent.width - popup_width) / 2.0) / 1px) * 1px;
+        y: round(((parent.height - self.height) / 2.0) / 1px) * 1px;
         title_text <=> Translations.popup_move_title_text;
 
         VerticalLayout {
@@ -25,27 +28,20 @@ export component PopupMoveFolders inherits Rectangle {
 
             Rectangle {height: 5px;}
 
-            VerticalLayout {
-                HorizontalLayout {
-                    alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    spacing: 5px;
                     CheckBox {
                         text <=> Translations.popup_move_copy_checkbox_text;
                         checked <=> Settings.popup_move_copy_mode;
                     }
-                }
-                Rectangle {height: 5px;}
 
-                HorizontalLayout {
-                    alignment: center;
                     CheckBox {
                         text <=> Translations.popup_move_preserve_folder_checkbox_text;
                         checked <=> Settings.popup_move_preserve_folder_structure;
                     }
-                }
-                Rectangle {height: 5px;}
 
-                HorizontalLayout {
-                    alignment: center;
                     CheckBox {
                         text <=> Translations.popup_move_rename_on_conflict_checkbox_text;
                         checked <=> Settings.popup_move_rename_on_conflict;

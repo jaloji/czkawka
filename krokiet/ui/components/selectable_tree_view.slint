@@ -4,8 +4,11 @@ import { LoadImagePreviewRequest, SingleMainListModel, SortColumnMode } from "..
 import { Callabler } from "../globals/callabler.slint";
 import { FontSizes } from "../globals/fonts.slint";
 import { PopupContextMenu } from "popup_context_menu.slint";
+import { TableHeader } from "table_header.slint";
 
 export component SelectableTableView inherits Rectangle {
+    in property <length> main_window_width;
+    in property <length> main_window_height;
     in property <[string]> columns;
     in-out property <[SingleMainListModel]> values: [
         {checked: false, focused_row: false, header_row: true, filled_header_row: false, val_str: ["kropkarz", "/Xd1", "24.10.2023"], val_int: []} ,
@@ -14,7 +17,9 @@ export component SelectableTableView inherits Rectangle {
         {checked: true, focused_row: false, header_row: false, filled_header_row: false, val_str: ["lokkaler", "/Xd1/Vide2", "01.23.1911"], val_int: []}
     ];
     in-out property <[length]> column_sizes: [30px, 80px, 150px, 160px];
-    private property <int> column_number: column_sizes.length + 1;
+    in-out property <[bool]> column_locked: [false, false, false, false, false, false, false, false, false, false, false, false, false];
+    in-out property <[length]> column_weights: [30px, 80px, 150px, 160px];
+    in property <bool> fill_mode: true;
     // This idx, starts from zero, but since first is always a checkbox, and is not in model.val values, remove 1 from idx
     in-out property <int> parentPathIdx;
     in-out property <int> fileNameIdx;
@@ -32,159 +37,118 @@ export component SelectableTableView inherits Rectangle {
     in-out property <bool> sort_available: true;
 
 
-    out property <length> list_view_width: max(self.width - 25px, column_sizes[0] + column_sizes[1] + column_sizes[2] + column_sizes[3] + column_sizes[4] + column_sizes[5] + column_sizes[6] + column_sizes[7] + column_sizes[8] + column_sizes[9] + column_sizes[10] + column_sizes[11] + column_sizes[12]);
+    function toggle_sort(idx: int) {
+        if (!sort_available) {
+            return; // TODO - this probably should be relaxed - it should be available to sort, lists that are not processing e.g. during duplicate scan, sorting empty folders should be possible
+        }
+        if (sort_column_idx == idx) {
+            if (sort_column_mode == SortColumnMode.Ascending || sort_column_mode == SortColumnMode.None) {
+                sort_column_mode = SortColumnMode.Descending;
+            } else {
+                sort_column_mode = SortColumnMode.Ascending;
+            }
+        } else {
+            sort_column_mode = SortColumnMode.Descending;
+        }
+        sort_column_idx = idx;
+        // Sorting moves the highlighted rows, so the keyboard anchors must follow them
+        let anchor = Callabler.change_sort_column_mode(sort_column_mode, idx);
+        start_shift_idx = anchor.start_idx;
+        last_selected_idx = anchor.last_idx;
+    }
 
     VerticalBox {
         padding: 0px;
-        ScrollView {
-            height: 30px;
-            viewport-x <=> list_view.viewport-x;
-            vertical-stretch: 0;
-
-            HorizontalLayout {
-                spacing: 5px;
-                for title[idx] in root.columns: HorizontalLayout {
-                    width: root.column_sizes[idx];
-
-                    TouchArea {
-                        pointer-event(event) => {
-                            if (!sort_available) {
-                                return; // TODO - this probably should be relaxed - it should be available to sort, lists that are not processing e.g. during duplicate scan, sorting empty folders should be possible
-                            }
-                            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
-                                // Clicked at header column, and already there was sorting in this column
-                                if (sort_column_idx == idx) {
-                                    if (sort_column_mode == SortColumnMode.Ascending || sort_column_mode == SortColumnMode.None) {
-                                        sort_column_mode = SortColumnMode.Descending;
-                                    } else {
-                                        sort_column_mode = SortColumnMode.Ascending;
-                                    }
-                                } else {
-                                    sort_column_mode = SortColumnMode.Descending;
-                                }
-
-                                sort_column_idx = idx;
-
-                                Callabler.change_sort_column_mode(sort_column_mode, idx);
-                            }
-                        }
-                        Text {
-                            width: parent.width;
-                            height: parent.height;
-
-                            overflow: elide;
-                            text: title;
-                            font-weight: FontSizes.bold_weight;
-                            font-size: FontSizes.normal;
-                        }
-                    }
-
-                    Rectangle {
-                        width: 1px;
-                        background: gray;
-                        TouchArea {
-                            forward-focus: focus_item;
-                            width: 8px;
-                            x: (parent.width - self.width) / 2;
-                            property <length> cached;
-                            pointer-event(event) => {
-                                if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
-                                    self.cached = root.column_sizes[idx];
-                                }
-                            }
-                            moved => {
-                                if (self.pressed) {
-                                    root.column_sizes[idx] += (self.mouse-x - self.pressed-x);
-                                    if (root.column_sizes[idx] < 25px) {
-                                        root.column_sizes[idx] = 25px;
-                                    }
-                                }
-                            }
-                            mouse-cursor: ew-resize;
-                        }
-                    }
-                }
+        spacing: 0px;
+        // Not a ScrollView or Flickable: their drag handling would steal the press from the column resize handles
+        header := TableHeader {
+            columns: root.columns;
+            column_sizes <=> root.column_sizes;
+            column_weights <=> root.column_weights;
+            column_locked <=> root.column_locked;
+            fill_mode: root.fill_mode;
+            scroll_x: list_view.content-x;
+            sort_idx: root.sort_column_idx;
+            sort_mode: root.sort_column_mode;
+            sort_clicked(idx) => {
+                root.toggle_sort(idx);
             }
         }
 
         list_view := ListView {
             min-width: 100px;
+            // Without it the list assumes that rows fit in its width and does not scroll horizontally
+            content-width: header.scroll_width;
             for r[idx] in root.values: Rectangle {
-                width: list_view_width;
-                border-radius: 5px;
+                width: header.list_view_width;
                 height: item_height;
-                background: ColorPalette.get_listview_color_with_header(r.focused_row, touch-area.has-hover, r.header_row);
+                background: ColorPalette.get_listview_color_with_header(r.focused_row, touch-area.has-hover, r.header_row, mod(idx, 2) == 1);
                 touch_area := TouchArea {
-                    forward-focus: focus_item;
-                    double-clicked => {
-                        if (contains_data(idx)) {
-                            Callabler.row_open_item_with_index(idx);
-                        }
-                    }
-                    pointer-event(event) => {
-                        if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
-                            if (contains_data(idx)) {
-                                Callabler.row_reverse_single_unique_item(idx);
-                                context_menu_row_idx = idx;
-                                context_menu.x = touch_area.mouse-x;
-                                context_menu.y = list_view.y + idx * item_height + list_view.viewport-y;
-                                context_menu.show_popup();
-                            }
-                        } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
-                            if (event.modifiers.control) {
-                                start_shift_idx = idx;
-                                Callabler.row_reverse_item_selection(idx);
-                                hidePreview();
-                            } else if (event.modifiers.shift) {
-                                if (start_shift_idx == -1) {
-                                    start_shift_idx = idx;
+                            forward-focus: focus_item;
+                            double-clicked => {
+                                if (contains_data(idx)) {
+                                    Callabler.row_open_item_with_index(idx);
                                 }
-                                Callabler.row_select_items_with_shift({ start_idx: idx, end_idx: start_shift_idx });
-
-                                if (start_shift_idx == idx) {
-                                    showPreview(idx);
-                                } else {
-                                    hidePreview();
-                                }
-                            } else {
-                                start_shift_idx = idx;
-                                Callabler.row_reverse_single_unique_item(idx);
-                                showPreview(idx);
                             }
+                            pointer-event(event) => {
+                                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.up) {
+                                    if (contains_data(idx)) {
+                                        Callabler.row_reverse_single_unique_item(idx);
+                                        context_menu_row_idx = idx;
+                                        context_menu.x = min(touch-area.absolute-position.x + touch-area.mouse-x, main_window_width - context_menu.popup_menu_width) - root.absolute-position.x;
+                                        context_menu.y = min(touch-area.absolute-position.y + touch-area.mouse-y, main_window_height - context_menu.popup_menu_height) - root.absolute-position.y;
+                                        context_menu.show_popup();
+                                    }
+                                } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                                    if (event.modifiers.control) {
+                                        start_shift_idx = idx;
+                                        Callabler.row_reverse_item_selection(idx);
+                                        hidePreview();
+                                    } else if (event.modifiers.shift) {
+                                        if (start_shift_idx == -1) {
+                                            start_shift_idx = idx;
+                                        }
+                                        Callabler.row_select_items_with_shift({ start_idx: idx, end_idx: start_shift_idx });
 
-                            last_selected_idx = idx;
+                                        if (start_shift_idx == idx) {
+                                            showPreview(idx);
+                                        } else {
+                                            hidePreview();
+                                        }
+                                    } else {
+                                        start_shift_idx = idx;
+                                        Callabler.row_reverse_single_unique_item(idx);
+                                        showPreview(idx);
+                                    }
+
+                                    last_selected_idx = idx;
+                                }
+                            }
                         }
+
+                // Workaround for https://github.com/slint-ui/slint/issues/602
+                // Alternative solution is to use TouchArea above, to steal clicks from checkbox, but it is more fishy solution
+                CheckBox {
+                    property <bool> from_model: r.checked;
+                    visible: !r.header_row;
+                    checked: r.checked && !r.header_row;
+                    x: 5px;
+                    width: header.cw(0) - 5px;
+                    changed from-model => { self.checked = from-model; }
+                    toggled => {
+                        Callabler.change_number_of_checked_items(r.checked ? -1 : 1);
+                        r.checked = !r.checked;
                     }
                 }
 
-                HorizontalLayout {
-                    Rectangle {
-                        width: 5px;
-                    }
-                    // Workaround for https://github.com/slint-ui/slint/issues/602
-                    // Alternative solution is to use TouchArea above, to steal clicks from checkbox, but it is more fishy solution
-                    CheckBox {
-                        property <bool> from_model: r.checked;
-                        visible: !r.header_row;
-                        checked: r.checked && !r.header_row;
-                        width: root.column_sizes[0] - 5px;
-                        changed from-model => { self.checked = from-model; }
-                        toggled => {
-                            Callabler.change_number_of_checked_items(r.checked ? -1 : 1);
-                            r.checked = !r.checked;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 5px;
-                        for f[idx] in r.val_str: Text {
-                            width: root.column_sizes[idx + 1];
-                            text: f;
-                            font-size: FontSizes.normal;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
+                for f[val_idx] in r.val_str: Text {
+                    x: header.xs[val_idx + 1] + 8px;
+                    width: max(header.cw(val_idx + 1) - 16px, 0px);
+                    text: f;
+                    font-size: FontSizes.normal;
+                    font-weight: r.header_row ? FontSizes.bold_weight : FontSizes.normal_weight;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }
@@ -208,10 +172,10 @@ export component SelectableTableView inherits Rectangle {
     }
 
     function position_to_item(idx: int) {
-        if (idx * item_height < -list_view.viewport-y) {
-            list_view.viewport-y = - (idx * item_height - 10px);
-        } else if ((idx + 1) * item_height > -list_view.viewport-y + list_view.height) {
-            list_view.viewport-y = - ((idx + 1) * item_height - list_view.height + 10px);
+        if (idx * item_height < -list_view.content-y) {
+            list_view.content-y = - (idx * item_height - 10px);
+        } else if ((idx + 1) * item_height > -list_view.content-y + list_view.height) {
+            list_view.content-y = - ((idx + 1) * item_height - list_view.height + 10px);
         }
     }
 

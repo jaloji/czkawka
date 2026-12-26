@@ -5,19 +5,23 @@ pub mod traits;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use rusty_chromaprint::Configuration;
 use serde::{Deserialize, Serialize};
 
-use crate::common::model::{CheckingMethod, FileEntry};
-use crate::common::tool_data::CommonToolData;
-use crate::common::traits::ResultEntry;
+use crate::common::{
+    model::{CheckingMethod, FileEntry},
+    tool_data::CommonToolData,
+    traits::ResultEntry,
+};
 
 bitflags! {
-    #[derive(PartialEq, Copy, Clone, Debug)]
+    #[derive(PartialEq, Eq, Copy, Clone, Debug)]
     pub struct MusicSimilarity : u32 {
         const NONE = 0;
 
@@ -107,7 +111,10 @@ impl SameMusicParameters {
         maximum_difference: f64,
         compare_fingerprints_only_with_similar_titles: bool,
     ) -> Self {
-        assert!(!music_similarity.is_empty());
+        assert!(
+            check_type != CheckingMethod::AudioTags || !music_similarity.is_empty(),
+            "At least one tag must be selected for tag comparison"
+        );
         assert!([CheckingMethod::AudioTags, CheckingMethod::AudioContent].contains(&check_type));
         Self {
             music_similarity,

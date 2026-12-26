@@ -4,17 +4,19 @@ mod encoding;
 mod tests;
 pub mod traits;
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 
 pub use self::encoding::{HardwareEncoder, NoiseReductionMethod, VideoCodec};
-use crate::common::model::FileEntry;
-use crate::common::tool_data::CommonToolData;
-use crate::common::traits::ResultEntry;
-use crate::flc;
+use crate::{
+    common::{model::FileEntry, tool_data::CommonToolData, traits::ResultEntry},
+    flc,
+};
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum VideoCroppingMechanism {
@@ -39,22 +41,21 @@ impl std::str::FromStr for VideoOptimizerMode {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum VideoOptimizerFixParams {
     VideoTranscode(VideoTranscodeFixParams),
     VideoCrop(VideoCropFixParams),
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct VideoTranscodeFixParams {
     pub codec: VideoCodec,
     pub hardware_encoder: HardwareEncoder,
     pub quality: u32,
     pub fail_if_not_smaller: bool,
     pub overwrite_original: bool,
-    pub limit_video_size: bool,
-    pub max_width: u32,
-    pub max_height: u32,
+    pub max_dimensions: Option<(u32, u32)>,
+    pub max_fps: Option<u32>,
     pub noise_reduction: NoiseReductionMethod,
     pub noise_reduction_strength: u32,
     pub custom_ffmpeg_command: Option<String>,
@@ -84,7 +85,7 @@ pub struct Info {
     pub number_of_videos_to_crop: usize,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum VideoOptimizerParameters {
     VideoTranscode(VideoTranscodeParams),
     VideoCrop(VideoCropParams),
@@ -93,11 +94,21 @@ pub enum VideoOptimizerParameters {
 impl VideoOptimizerParameters {
     pub fn get_generate_number_of_items_in_thumbnail_grid(&self) -> u8 {
         let (generate_thumbnail_grid_instead_of_single, thumbnail_grid_tiles_per_side) = match self {
-            Self::VideoTranscode(params) => (params.generate_thumbnail_grid_instead_of_single, params.thumbnail_grid_tiles_per_side),
-            Self::VideoCrop(params) => (params.generate_thumbnail_grid_instead_of_single, params.thumbnail_grid_tiles_per_side),
+            Self::VideoTranscode(params) => (
+                params.generate_thumbnail_grid_instead_of_single,
+                params.thumbnail_grid_tiles_per_side,
+            ),
+            Self::VideoCrop(params) => (
+                params.generate_thumbnail_grid_instead_of_single,
+                params.thumbnail_grid_tiles_per_side,
+            ),
         };
 
-        if generate_thumbnail_grid_instead_of_single { thumbnail_grid_tiles_per_side } else { 1 }
+        if generate_thumbnail_grid_instead_of_single {
+            thumbnail_grid_tiles_per_side
+        } else {
+            1
+        }
     }
 }
 
@@ -109,7 +120,7 @@ pub struct VideoTranscodeParams {
     pub(crate) generate_thumbnail_grid_instead_of_single: bool,
     pub(crate) thumbnail_grid_tiles_per_side: u8,
 }
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct VideoCropParams {
     pub(crate) crop_detect: VideoCroppingMechanism,
     pub(crate) black_pixel_threshold: u8,
@@ -142,7 +153,12 @@ impl VideoTranscodeParams {
 impl Default for VideoTranscodeParams {
     fn default() -> Self {
         Self {
-            excluded_codecs: vec!["hevc".to_string(), "h265".to_string(), "av1".to_string(), "vp9".to_string()],
+            excluded_codecs: vec![
+                "hevc".to_string(),
+                "h265".to_string(),
+                "av1".to_string(),
+                "vp9".to_string(),
+            ],
             generate_thumbnails: false,
             thumbnail_video_percentage_from_start: 10,
             generate_thumbnail_grid_instead_of_single: false,
@@ -163,13 +179,22 @@ impl VideoCropParams {
         generate_thumbnail_grid_instead_of_single: bool,
         thumbnail_grid_tiles_per_side: u8,
     ) -> Self {
-        assert!(black_pixel_threshold <= 128, "black_pixel_threshold must be 0-128, got {black_pixel_threshold}");
+        assert!(
+            black_pixel_threshold <= 128,
+            "black_pixel_threshold must be 0-128, got {black_pixel_threshold}"
+        );
         assert!(
             (50..=100).contains(&black_bar_min_percentage),
             "black_bar_min_percentage must be 50-100, got {black_bar_min_percentage}"
         );
-        assert!((5..=1000).contains(&max_samples), "max_samples must be 5-1000, got {max_samples}");
-        assert!((1..=1000).contains(&min_crop_size), "min_crop_size must be 1-1000, got {min_crop_size}");
+        assert!(
+            (5..=1000).contains(&max_samples),
+            "max_samples must be 5-1000, got {max_samples}"
+        );
+        assert!(
+            (1..=1000).contains(&min_crop_size),
+            "min_crop_size must be 1-1000, got {min_crop_size}"
+        );
 
         Self {
             crop_detect,
@@ -196,6 +221,7 @@ pub struct VideoTranscodeEntry {
     pub width: u32,
     pub height: u32,
     pub duration: f64,
+    pub bitrate: Option<u64>,
 
     #[serde(skip)] // Saving it to cache is bad idea, because cache can be moved to another locations
     pub thumbnail_path: Option<PathBuf>,
@@ -213,6 +239,7 @@ pub struct VideoCropEntry {
     pub height: u32,
     pub new_image_dimensions: (u32, u32, u32, u32),
     pub duration: f64,
+    pub bitrate: Option<u64>,
 
     #[serde(skip)] // Saving it to cache is bad idea, because cache can be moved to another locations
     pub thumbnail_path: Option<PathBuf>,
@@ -253,6 +280,7 @@ impl FileEntry {
             width: 0,
             height: 0,
             duration: 0.0,
+            bitrate: None,
             thumbnail_path: None,
         }
     }
@@ -268,6 +296,7 @@ impl FileEntry {
             height: 0,
             new_image_dimensions: (0, 0, 0, 0),
             duration: 0.0,
+            bitrate: None,
             thumbnail_path: None,
         }
     }

@@ -2,7 +2,7 @@ import { HorizontalBox, LineEdit, Palette, VerticalBox } from "std-widgets.slint
 import { FontSizes } from "globals/fonts.slint";
 import { LeftSidePanel } from "screens/left_side_panel.slint";
 import { MainList } from "screens/main_lists.slint";
-import { ActiveTab, PopupRequest, ProgressToSend, SingleMainListModel } from "globals/common.slint";
+import { ActiveTab, FolderSetAction, PopupRequest, ProgressToSend, SettingsSection, SingleMainListModel } from "globals/common.slint";
 import { ActionButtons } from "screens/action_buttons.slint";
 import { Progress } from "screens/progress.slint";
 import { Settings } from "globals/settings.slint";
@@ -10,6 +10,11 @@ import { Callabler } from "globals/callabler.slint";
 import { BottomPanel } from "screens/bottom_panel.slint";
 import { GuiState } from "globals/gui_state.slint";
 import { Preview } from "components/preview.slint";
+import { DiskUsageView } from "screens/disk_usage.slint";
+import { DiskUsageState } from "globals/disk_usage_state.slint";
+import { FileSearchView } from "screens/file_search.slint";
+import { FileSearchState } from "globals/file_search_state.slint";
+import { PanelSplitter } from "components/panel_splitter.slint";
 import { PopupNewDirectories } from "popups/popup_new_directories.slint";
 import { PopupDelete } from "popups/popup_delete.slint";
 import { PopupTrash } from "popups/popup_trash.slint";
@@ -28,21 +33,27 @@ import { PopupReencodeVideo } from "popups/popup_optimize.slint";
 import { PopupCleanExif } from "popups/popup_clean_exif.slint";
 import { PopupCleanCache } from "popups/popup_clean_cache.slint";
 import { PopupOtherApps } from "popups/popup_other_apps.slint";
-import { ToolSettings } from "screens/tool_settings.slint";
+import { PopupHelp } from "popups/popup_help.slint";
+import { HelpState } from "globals/help_state.slint";
+import { PopupSettings } from "popups/popup_settings.slint";
+import { PopupScanScope } from "popups/popup_scan_scope.slint";
+import { PopupFolderSetName } from "popups/popup_folder_set_name.slint";
+import { PopupToolSettings } from "popups/popup_tool_settings.slint";
 import { Translations } from "globals/translations.slint";
 import { ImageCompareOverlay } from "screens/image_compare.slint";
 import { ColorPalette } from "globals/color_palette.slint";
+import { GalleryState, GalleryView } from "gallery.slint";
 
-export {Settings, Callabler, GuiState, Translations, Palette}
+export {GalleryState, Settings, Callabler, GuiState, Translations, Palette, DiskUsageState, FileSearchState, HelpState}
 
 export component MainWindow inherits Window {
     default-font-size: FontSizes.normal;
 
-    callback scan_stopping;
+    callback scan_stopping(ActiveTab);
+    callback processing_stopping;
     callback scan_starting(ActiveTab);
     callback folder_choose_requested(bool);
     callback file_choose_requested(bool);
-    callback scan_ended(string);
     callback reset_selection(ActiveTab);
     callback initialize_popup_sizes();
     callback processing_ended(string);
@@ -62,8 +73,11 @@ export component MainWindow inherits Window {
     preferred-height: 600px;
     in-out property <string> text_summary_text: "";
     in-out property <bool> stop_requested: false;
-    in-out property <bool> scanning: false;
+    out property <bool> scanning: GuiState.active_scan.running;
     in-out property <bool> processing: false;
+    changed processing => {
+        GuiState.processing_running = root.processing;
+    }
     in-out property <ProgressToSend> progress_datas: {
         current_progress: 15,
         all_progress: 20,
@@ -86,24 +100,54 @@ export component MainWindow inherits Window {
 
     VerticalBox {
         HorizontalBox {
+            padding: 0px;
             vertical-stretch: 1.0;
             preferred-height: 300px;
             LeftSidePanel {
                 horizontal-stretch: 0.0;
+                duplicate_files_model: root.duplicate_files_model;
+                empty_folder_model: root.empty_folder_model;
+                big_files_model: root.big_files_model;
+                empty_files_model: root.empty_files_model;
+                temporary_files_model: root.temporary_files_model;
+                similar_images_model: root.similar_images_model;
+                similar_videos_model: root.similar_videos_model;
+                similar_music_model: root.similar_music_model;
+                invalid_symlinks_model: root.invalid_symlinks_model;
+                broken_files_model: root.broken_files_model;
+                bad_extensions_model: root.bad_extensions_model;
+                bad_names_model: root.bad_names_model;
+                exif_remover_model: root.exif_remover_model;
+                video_optimizer_model: root.video_optimizer_model;
                 changed_active_tab() => {
                     GuiState.preview_visible = false;
                     main_list.changed_active_tab();
+                }
+                show_settings() => {
+                    settings_popup_window.show_popup();
+                }
+                show_tool_settings() => {
+                    tool_settings_popup_window.show_popup();
+                }
+                show_help() => {
+                    Callabler.prepare_help();
+                    help_popup_window.show_popup();
                 }
             }
 
             VerticalLayout {
                 horizontal-stretch: 1.0;
                 min_width: 300px;
-                Rectangle {
+                content_area := Rectangle {
                     vertical-stretch: 1.0;
+                    property <bool> preview_shown: GuiState.preview_visible && GuiState.is_tool_tab_active;
+                    property <length> splitter_width: 10px;
+                    property <length> preview_width: self.preview_shown ? max(0px, parent.width * GuiState.preview_width_ratio - splitter_width) : 0px;
                     main_list := MainList {
+                        main_window_width: root.width;
+                        main_window_height: root.height;
                         x: 0;
-                        width: preview_or_tool_settings.visible ? parent.width / 2 : parent.width;
+                        width: parent.width - preview_panel.width - (preview_panel.visible ? splitter.width : 0px);
                         height: parent.height;
                         horizontal-stretch: 0.5;
                         working: root.scanning || root.processing;
@@ -122,39 +166,48 @@ export component MainWindow inherits Window {
                         exif_remover_model <=> root.exif_remover_model;
                         video_optimizer_model <=> root.video_optimizer_model;
 
-                        show_clean_cache_popup() => {
-                            clean_cache_popup_window.show_popup();
-                        }
-
                         show_other_apps_popup() => {
                             other_apps_popup_window.show_popup();
                         }
                     }
 
-                    preview_or_tool_settings := Rectangle {
-                        visible: (GuiState.preview_visible || tool_settings.visible) && GuiState.is_tool_tab_active;
+                    DiskUsageView {
+                        visible: GuiState.active_tab == ActiveTab.DiskUsage;
+                        x: 0;
+                        width: main_list.width;
                         height: parent.height;
-                        x: parent.width / 2;
-                        width: self.visible ? parent.width / 2 : 0;
-                        Preview {
-                            height: parent.height;
-                            width: parent.width;
-                            visible: GuiState.preview_visible && !tool_settings.visible;
-                            source: GuiState.preview_image;
-                            image-fit: ImageFit.contain;
-                        }
+                    }
 
-                        tool_settings := ToolSettings {
-                            height: parent.height;
-                            width: parent.width;
-                            visible: GuiState.visible_tool_settings && GuiState.available_subsettings;
+                    FileSearchView {
+                        visible: GuiState.active_tab == ActiveTab.FileSearch;
+                        x: 0;
+                        width: main_list.width;
+                        height: parent.height;
+                    }
+
+                    splitter := PanelSplitter {
+                        visible: preview_panel.visible;
+                        x: main_list.width;
+                        width: parent.splitter_width;
+                        height: parent.height;
+                        dragged(cursor_x) => {
+                            GuiState.preview_width_ratio = max(0.15, min(0.85, 1.0 - cursor_x / content_area.width));
                         }
+                    }
+
+                    preview_panel := Preview {
+                        visible: parent.preview_shown;
+                        x: parent.width - self.width;
+                        width: parent.preview_width;
+                        height: parent.height;
+                        source: GuiState.preview_image;
+                        image-fit: ImageFit.contain;
                     }
                 }
 
                 if root.scanning || root.processing: Progress {
                     horizontal-stretch: 0.0;
-                    progress_datas <=> root.progress_datas;
+                    progress_datas: root.scanning ? GuiState.active_scan.progress : root.progress_datas;
                 }
             }
         }
@@ -176,12 +229,16 @@ export component MainWindow inherits Window {
             video_optimizer_model <=> root.video_optimizer_model;
 
             vertical-stretch: 0.0;
-            scanning <=> root.scanning;
+            scanning: root.scanning;
             processing <=> root.processing;
             stop_requested <=> root.stop_requested;
-            scan_stopping => {
+            scan_stopping(tab) => {
                 text_summary_text = Translations.stopping_scan_text;
-                root.scan_stopping();
+                root.scan_stopping(tab);
+            }
+            processing_stopping => {
+                text_summary_text = Translations.stopping_scan_text;
+                root.processing_stopping();
             }
             scan_starting(item) => {
                 text_summary_text = Translations.searching_text;
@@ -232,7 +289,96 @@ export component MainWindow inherits Window {
                 GuiState.choosing_include_directories = included_paths;
                 new_directory_popup_window.show_popup()
             }
+            show_scope_popup() => {
+                scope_popup_window.show_popup();
+            }
         }
+    }
+
+    in-out property <int> shot_compare_mode: 0;
+
+    // Used by the screenshot mode (see src/screenshots.rs) to open every popup without clicking through the UI
+    public function shot_open(name: string) {
+        if name == "help" {
+            Callabler.prepare_help();
+            help_popup_window.show_popup();
+        } else if name == "settings" {
+            settings_popup_window.show_popup();
+        } else if name == "settings_search" {
+            Settings.settings_section = SettingsSection.Search;
+            Settings.recursive_search = !Settings.recursive_search;
+            settings_popup_window.show_popup();
+        } else if name == "scope" {
+            scope_popup_window.show_popup();
+        } else if name == "folder_set_name" {
+            folder_set_name_popup_window.show_popup(FolderSetAction.SaveForTool, "");
+        } else if name == "tool_settings" {
+            tool_settings_popup_window.show_popup();
+        } else if name == "other_apps" {
+            other_apps_popup_window.show_popup();
+        } else if name == "clean_cache" {
+            settings_popup_window.show_popup();
+            clean_cache_popup_window.show_popup();
+        } else if name == "new_directory" {
+            new_directory_popup_window.show_popup();
+        } else if name == "select" {
+            select_popup_window.x_offset = 140px;
+            select_popup_window.y_offset = 660px;
+            select_popup_window.show_popup();
+        } else if name == "sort" {
+            sort_popup_window.x_offset = 569px;
+            sort_popup_window.y_offset = 660px;
+            sort_popup_window.show_popup();
+        } else if name == "custom_select" {
+            custom_select_popup_window.show_popup();
+        } else if name == "delete" {
+            delete_popup_window.show_popup();
+        } else if name == "trash" {
+            trash_popup_window.show_popup();
+        } else if name == "move" {
+            move_popup_window.show_popup();
+        } else if name == "rename_extension" {
+            rename_extension_popup_window.show_popup();
+        } else if name == "rename_bad_name" {
+            rename_bad_file_name_popup_window.show_popup();
+        } else if name == "save" {
+            save_popup_window.show_popup();
+        } else if name == "clean" {
+            clean_popup_window.show_popup();
+        } else if name == "reencode" {
+            reencode_video_popup_window.show_popup();
+        } else if name == "crop" {
+            crop_video_popup_window.show_popup();
+        } else if name == "hardlink" {
+            hardlink_popup_window.show_popup();
+        } else if name == "softlink" {
+            softlink_popup_window.show_popup();
+        }
+    }
+
+    public function shot_close() {
+        help_popup_window.close_popup();
+        settings_popup_window.close_popup();
+        tool_settings_popup_window.close_popup();
+        scope_popup_window.close_popup();
+        folder_set_name_popup_window.close_popup();
+        other_apps_popup_window.close_popup();
+        clean_cache_popup_window.close_popup();
+        new_directory_popup_window.close_popup();
+        select_popup_window.close_popup();
+        sort_popup_window.close_popup();
+        custom_select_popup_window.close_popup();
+        delete_popup_window.close_popup();
+        trash_popup_window.close_popup();
+        move_popup_window.close_popup();
+        rename_extension_popup_window.close_popup();
+        rename_bad_file_name_popup_window.close_popup();
+        save_popup_window.close_popup();
+        clean_popup_window.close_popup();
+        reencode_video_popup_window.close_popup();
+        crop_video_popup_window.close_popup();
+        hardlink_popup_window.close_popup();
+        softlink_popup_window.close_popup();
     }
 
     new_directory_popup_window := PopupNewDirectories {
@@ -316,6 +462,45 @@ export component MainWindow inherits Window {
         width: root.width;
     }
 
+    settings_popup_window := PopupSettings {
+        height: root.height;
+        width: root.width;
+        x: 0.0; y: 0.0;
+        show_clean_cache_popup() => {
+            clean_cache_popup_window.show_popup();
+        }
+        show_delete_preset_popup() => {
+            delete_preset_popup_window.show_popup();
+        }
+        show_delete_folder_set_popup() => {
+            delete_folder_set_popup_window.show_popup();
+        }
+        show_folder_set_name_popup(action, name) => {
+            folder_set_name_popup_window.show_popup(action, name);
+        }
+    }
+
+    scope_popup_window := PopupScanScope {
+        height: root.height;
+        width: root.width;
+        x: 0.0; y: 0.0;
+        show_folder_set_name_popup() => {
+            folder_set_name_popup_window.show_popup(FolderSetAction.SaveForTool, "");
+        }
+    }
+
+    folder_set_name_popup_window := PopupFolderSetName {
+        height: root.height;
+        width: root.width;
+        x: 0.0; y: 0.0;
+    }
+
+    tool_settings_popup_window := PopupToolSettings {
+        height: root.height;
+        width: root.width;
+        x: 0.0; y: 0.0;
+    }
+
     clean_popup_window := PopupCleanExif {
         height: root.height;
         width: root.width;
@@ -347,6 +532,12 @@ export component MainWindow inherits Window {
         x: 0.0; y: 0.0;
     }
 
+    help_popup_window := PopupHelp {
+        height: root.height;
+        width: root.width;
+        x: 0.0; y: 0.0;
+    }
+
     crop_video_popup_window := PopupCropVideo {
         height: root.height;
         width: root.width;
@@ -366,6 +557,32 @@ export component MainWindow inherits Window {
 
         action_confirmed() => {
             Callabler.reencode_video_items();
+        }
+    }
+
+    delete_preset_popup_window := PopupActionConfirm {
+        height: root.height;
+        width: root.width;
+        x: 0.0; y: 0.0;
+        title_text: Translations.popup_delete_preset_title_text;
+        confirmation_text: Translations.popup_delete_preset_text_text;
+        destructive: true;
+
+        action_confirmed => {
+            Callabler.delete_preset();
+        }
+    }
+
+    delete_folder_set_popup_window := PopupActionConfirm {
+        height: root.height;
+        width: root.width;
+        x: 0.0; y: 0.0;
+        title_text: Translations.popup_delete_folder_set_title_text;
+        confirmation_text: Settings.folder_set_delete_text;
+        destructive: true;
+
+        action_confirmed => {
+            Callabler.scope_delete_folder_set();
         }
     }
 
@@ -394,6 +611,7 @@ export component MainWindow inherits Window {
     }
 
     if GuiState.compare_visible: ImageCompareOverlay {
+        shot_mode: root.shot_compare_mode;
         x: 0;
         y: 0;
         width: root.width;
@@ -439,12 +657,6 @@ export component MainWindow inherits Window {
         }
 
         init => { fs.focus(); }
-    }
-
-    scan_ended(scan_text) => {
-        text_summary_text = scan_text;
-        root.scanning = false;
-        root.stop_requested = false;
     }
 
     processing_ended(process_text) => {
@@ -501,5 +713,10 @@ export component MainWindow inherits Window {
 
     show_error_popup(message) => {
         error_popup_window.show_popup(message);
+    }
+
+    if GalleryState.page >= 0: GalleryView {
+        width: parent.width;
+        height: parent.height;
     }
 }

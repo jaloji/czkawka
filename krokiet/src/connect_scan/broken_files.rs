@@ -1,19 +1,30 @@
-use std::rc::Rc;
 use std::thread;
 
-use czkawka_core::common::consts::DEFAULT_THREAD_SIZE;
-use czkawka_core::common::tool_data::CommonData;
-use czkawka_core::common::traits::{ResultEntry, Search};
-use czkawka_core::common::{format_time, split_path, split_path_compare};
-use czkawka_core::tools::broken_files;
-use czkawka_core::tools::broken_files::{BrokenEntry, BrokenFiles, BrokenFilesParameters, CheckedTypes};
+use czkawka_core::{
+    common::{
+        consts::DEFAULT_THREAD_SIZE,
+        split_path, split_path_compare,
+        tool_data::CommonData,
+        traits::{ResultEntry, Search},
+    },
+    tools::{
+        broken_files,
+        broken_files::{BrokenEntry, BrokenFiles, BrokenFilesParameters, CheckedTypes},
+    },
+};
 use humansize::{BINARY, format_size};
 use rayon::prelude::*;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use slint::{SharedString, Weak};
 
-use crate::common::{MAX_INT_DATA_BROKEN_FILES, MAX_STR_DATA_BROKEN_FILES, split_u64_into_i32s};
-use crate::connect_scan::{MessagesData, ScanData, get_dt_timestamp_string, get_text_messages, insert_data_to_model, reset_selection_at_end, set_common_settings};
-use crate::{ActiveTab, GuiState, MainWindow, flk};
+use crate::{
+    ActiveTab, MainWindow,
+    common::{MAX_INT_DATA_BROKEN_FILES, MAX_STR_DATA_BROKEN_FILES, split_u64_into_i32s},
+    connect_scan::{
+        MessagesData, PlainRow, RowContent, ScanData, finish_scan, flat_rows, get_dt_timestamp_string,
+        get_text_messages, reset_selection_at_end, rows_into_model, set_common_settings, set_tab_info_text,
+    },
+    flk,
+};
 
 pub(crate) fn scan_broken_files(a: Weak<MainWindow>, sd: ScanData) {
     thread::Builder::new()
@@ -47,7 +58,7 @@ pub(crate) fn scan_broken_files(a: Weak<MainWindow>, sd: ScanData) {
 
             if checked_types == CheckedTypes::NONE {
                 a.upgrade_in_event_loop(move |app| {
-                    app.invoke_scan_ended(flk!("rust_no_file_type_selected").into());
+                    finish_scan(&app, ActiveTab::BrokenFiles, flk!("rust_no_file_type_selected").into());
                 })
                 .expect("Cannot upgrade in event loop :(");
                 return Ok(());
@@ -55,40 +66,47 @@ pub(crate) fn scan_broken_files(a: Weak<MainWindow>, sd: ScanData) {
 
             let params = BrokenFilesParameters::new(checked_types);
             let mut tool = BrokenFiles::new(params);
-            set_common_settings(&mut tool, &sd.custom_settings, &sd.stop_flag);
+            set_common_settings(&mut tool, &sd.custom_settings);
 
             tool.search(&sd.stop_flag, Some(&sd.progress_sender));
 
             let mut vector = tool.get_broken_files().clone();
-            let (critical, messages) = get_text_messages(&tool, &sd.basic_settings);
+            let (critical, messages) = get_text_messages(&tool);
 
             vector.par_sort_unstable_by(|a, b| split_path_compare(a.path.as_path(), b.path.as_path()));
 
             let info = tool.get_information();
             let stopped_search = tool.get_stopped_search();
             let size = tool.get_broken_files().iter().map(|e| e.size).sum::<u64>();
-            sd.shared_models.lock().expect("Mutex poisoned").shared_broken_files_state = Some(tool);
+            sd.shared_models
+                .lock()
+                .expect("Mutex poisoned")
+                .shared_broken_files_state = Some(tool);
 
             let messages_data = MessagesData { critical, messages };
 
+            let rows = flat_rows(vector, prepare_data_model_broken_files);
             a.upgrade_in_event_loop(move |app| {
-                write_broken_files_results(&app, vector, messages_data, info, sd, stopped_search, size);
+                write_broken_files_results(&app, rows, messages_data, info, sd, stopped_search, size);
             })
         })
         .expect("Cannot start thread - not much we can do here");
 }
-fn write_broken_files_results(app: &MainWindow, vector: Vec<BrokenEntry>, messages_data: MessagesData, info: broken_files::Info, sd: ScanData, stopped_search: bool, size: u64) {
-    let scanning_time_str = format_time(info.scanning_time);
+fn write_broken_files_results(
+    app: &MainWindow,
+    rows: Vec<PlainRow>,
+    messages_data: MessagesData,
+    info: broken_files::Info,
+    sd: ScanData,
+    stopped_search: bool,
+    size: u64,
+) {
+    let scanning_time_str = crate::screenshots::scan_time(info.scanning_time);
     let items_found = info.number_of_broken_files;
 
-    let items = Rc::new(VecModel::default());
-    for fe in vector {
-        let (data_model_str, data_model_int) = prepare_data_model_broken_files(fe);
-        insert_data_to_model(&items, data_model_str, data_model_int, None);
-    }
-    app.set_broken_files_model(items.into());
+    app.set_broken_files_model(rows_into_model(rows));
     if let Some(critical) = messages_data.critical {
-        app.invoke_scan_ended(critical.into());
+        finish_scan(app, ActiveTab::BrokenFiles, critical.into());
     } else {
         if !stopped_search && sd.basic_settings.play_audio_on_scan_completion {
             sd.audio_player.play_scan_completed();
@@ -102,13 +120,13 @@ fn write_broken_files_results(app: &MainWindow, vector: Vec<BrokenEntry>, messag
         if !stopped_search && sd.basic_settings.show_notification_on_scan_completion {
             crate::notification_manager::send_scan_completed_notification("Broken Files", &result_message);
         }
-        app.invoke_scan_ended(result_message.into());
+        finish_scan(app, ActiveTab::BrokenFiles, result_message.into());
     }
-    app.global::<GuiState>().set_info_text(messages_data.messages.into());
+    set_tab_info_text(app, ActiveTab::BrokenFiles, messages_data.messages);
     reset_selection_at_end(app, ActiveTab::BrokenFiles);
 }
 
-fn prepare_data_model_broken_files(fe: BrokenEntry) -> (ModelRc<SharedString>, ModelRc<i32>) {
+fn prepare_data_model_broken_files(fe: BrokenEntry) -> RowContent {
     let modification_split = split_u64_into_i32s(fe.get_modified_date());
     let (directory, file) = split_path(&fe.path);
     let data_model_str_arr: [SharedString; MAX_STR_DATA_BROKEN_FILES] = [
@@ -118,9 +136,10 @@ fn prepare_data_model_broken_files(fe: BrokenEntry) -> (ModelRc<SharedString>, M
         format_size(fe.size, BINARY).into(),
         get_dt_timestamp_string(fe.modified_date).into(),
     ];
-    let data_model_str = VecModel::from_slice(&data_model_str_arr);
+    let data_model_str = data_model_str_arr.to_vec();
     let size_split = split_u64_into_i32s(fe.size);
-    let data_model_int_arr: [i32; MAX_INT_DATA_BROKEN_FILES] = [modification_split.0, modification_split.1, size_split.0, size_split.1];
-    let data_model_int = VecModel::from_slice(&data_model_int_arr);
+    let data_model_int_arr: [i32; MAX_INT_DATA_BROKEN_FILES] =
+        [modification_split.0, modification_split.1, size_split.0, size_split.1];
+    let data_model_int = data_model_int_arr.to_vec();
     (data_model_str, data_model_int)
 }

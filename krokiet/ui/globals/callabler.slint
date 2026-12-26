@@ -1,8 +1,10 @@
-import { LoadImagePreviewRequest, RenameFileRequest, RowSelectItemsWithShiftRequest, SelectItemsCustomColumnsRequest, SelectMode, SortColumnMode, SortMode, UpdateCustomSelectColumnRequest } from "common.slint";
+import { ColumnLayout, FolderSetAction, LoadImagePreviewRequest, RenameFileRequest, RowSelectItemsWithShiftRequest, SelectItemsCustomColumnsRequest, SelectMode, SelectionAnchor, SortColumnMode, SortMode, UpdateCustomSelectColumnRequest } from "common.slint";
 import { Palette } from "std-widgets.slint";
 import { Settings } from "settings.slint";
 
 export global Callabler {
+    callback prepare_help();
+
     // Bottom panel operations
     callback remove_item_paths(bool, int);
     callback added_manual_paths(bool, string);
@@ -51,6 +53,24 @@ export global Callabler {
 
     // Settings
     callback changed_settings_preset();
+    callback refresh_preset_dirty();
+    callback new_preset();
+    callback duplicate_preset();
+    callback delete_preset();
+    callback scope_override_changed(int, bool);
+    callback scope_reset_all();
+    callback scope_folder_set_selected(int);
+    callback scope_preset_folder_set_selected(int);
+    callback scope_folder_set_name_confirmed(FolderSetAction, string);
+    callback scope_set_override_changed(bool);
+    callback scope_request_delete_folder_set();
+    callback scope_delete_folder_set();
+    callback scope_reset_preset_field(int);
+    callback scope_preset_folders_edited();
+    callback scope_tool_folders_edited();
+    callback scope_set_default_folder_set();
+    callback set_default_preset();
+    callback scope_preset_edited();
     callback save_current_preset();
     callback load_current_preset();
     callback reset_current_preset();
@@ -69,6 +89,8 @@ export global Callabler {
     callback rename_files();
     callback rename_single_file(RenameFileRequest);
     pure callback rename_target_exists(RenameFileRequest) -> bool;
+    // (pixel sizes and weights at drag start, locked flags, weight to pixel scale, number of columns, divider index, total mouse movement, ctrl held, minimum width) -> new sizes and weights
+    pure callback drag_table_columns([length], [length], [bool], float, int, int, length, bool, length) -> ColumnLayout;
     callback crop_video_items();
     callback reencode_video_items();
     callback clean_exif_items();
@@ -84,12 +106,15 @@ export global Callabler {
 
     callback open_link(string);
 
+    callback tool_visibility_toggled(int, bool);
+
     callback theme_changed();
     theme_changed => {
         Palette.color-scheme = Settings.dark_theme ? ColorScheme.dark : ColorScheme.light;
     }
 
-    callback change_sort_column_mode(SortColumnMode, int);
+    // Returns the rows of the highlight edges after sorting, or -1 when nothing is highlighted
+    callback change_sort_column_mode(SortColumnMode, int) -> SelectionAnchor;
 
     // Image Compare mode
     callback compare_open();

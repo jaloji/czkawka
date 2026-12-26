@@ -1,26 +1,37 @@
-use std::collections::BTreeMap;
-use std::env;
-use std::path::PathBuf;
+use std::{collections::BTreeMap, env, path::PathBuf};
 
-use czkawka_core::common::items::{DEFAULT_EXCLUDED_DIRECTORIES, DEFAULT_EXCLUDED_ITEMS};
-use czkawka_core::common::model::{CheckingMethod, HashType};
-use czkawka_core::localizer_core::LANGUAGE_LIST;
-use czkawka_core::re_exported::HashAlg;
-use czkawka_core::tools::big_file::SearchMode;
-use czkawka_core::tools::similar_images::GeometricInvariance;
-use czkawka_core::tools::similar_videos::{
-    DEFAULT_AUDIO_LENGTH_RATIO, DEFAULT_AUDIO_MAXIMUM_DIFFERENCE, DEFAULT_AUDIO_MIN_DURATION_SECONDS, DEFAULT_AUDIO_SIMILARITY_PERCENT, DEFAULT_CROP_DETECT,
-    DEFAULT_DURATION_TOLERANCE_PCT, DEFAULT_MIN_MATCHING_WINDOWS, DEFAULT_SKIP_FORWARD_AMOUNT, DEFAULT_SUBCLIP_MIN_MATCH, DEFAULT_VID_HASH_DURATION,
-    DEFAULT_VIDEO_PERCENTAGE_FOR_THUMBNAIL, DEFAULT_WINDOW_COUNT,
+use czkawka_core::{
+    common::{
+        items::{DEFAULT_EXCLUDED_DIRECTORIES, DEFAULT_EXCLUDED_ITEMS},
+        model::{CheckingMethod, HashType},
+    },
+    localizer_core::LANGUAGE_LIST,
+    re_exported::{FilterType, HashAlg},
+    tools::{
+        big_file::SearchMode,
+        similar_images::GeometricInvariance,
+        similar_videos::{
+            DEFAULT_AUDIO_LENGTH_RATIO, DEFAULT_AUDIO_MAXIMUM_DIFFERENCE, DEFAULT_AUDIO_MIN_DURATION_SECONDS,
+            DEFAULT_AUDIO_SIMILARITY_PERCENT, DEFAULT_CROP_DETECT, DEFAULT_DURATION_TOLERANCE_PCT,
+            DEFAULT_MIN_MATCHING_WINDOWS, DEFAULT_SKIP_FORWARD_AMOUNT, DEFAULT_SUBCLIP_MIN_MATCH,
+            DEFAULT_VID_HASH_DURATION, DEFAULT_VIDEO_PERCENTAGE_FOR_THUMBNAIL, DEFAULT_WINDOW_COUNT,
+        },
+        temporary::DEFAULT_TEMP_EXTENSIONS_STR,
+        video_optimizer::{NoiseReductionMethod, VideoCodec, VideoCroppingMechanism, VideoOptimizerMode},
+    },
 };
-use czkawka_core::tools::temporary::DEFAULT_TEMP_EXTENSIONS_STR;
-use czkawka_core::tools::video_optimizer::{NoiseReductionMethod, VideoCodec, VideoCroppingMechanism, VideoOptimizerMode};
 use home::home_dir;
-use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 
-use crate::connect_translation::find_the_closest_language_idx_to_system;
-use crate::settings::combo_box::StringComboBoxItem;
+use crate::{
+    connect_translation::find_the_closest_language_idx_to_system,
+    settings::{
+        combo_box::StringComboBoxItem,
+        disk_usage::DiskUsageSettings,
+        file_search::FileSearchSettings,
+        scope_model::{FolderSet, ToolScopeOverride},
+    },
+};
 
 pub const DEFAULT_MINIMUM_SIZE_KB: i32 = 16;
 pub const DEFAULT_MAXIMUM_SIZE_KB: i32 = i32::MAX;
@@ -38,11 +49,11 @@ pub const DEFAULT_WINDOW_HEIGHT: u32 = 600;
 pub const DEFAULT_MIN_VIDEO_THUMBNAIL_POSITION_PERCENT: u8 = 1;
 pub const DEFAULT_MAX_VIDEO_THUMBNAIL_POSITION_PERCENT: u8 = 99;
 
-pub const PRESET_NUMBER: usize = 11; // 10 normal presets + 1 reserved preset for custom settings
-pub const RESERVER_PRESET_IDX: i32 = PRESET_NUMBER as i32 - 1; // 10 normal presets + 1 reserved preset for custom settings
+pub const DEFAULT_REGULAR_PRESETS: usize = 3;
+pub const MAX_REGULAR_PRESETS: usize = 50;
 pub const PRESET_NAME_RESERVED: &str = "CLI Folders";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsCustom {
     #[serde(default = "default_included_paths")]
     pub included_paths: Vec<PathBuf>,
@@ -178,7 +189,10 @@ pub struct SettingsCustom {
     pub similar_videos_skip_forward_amount: u32,
     #[serde(default = "default_similar_videos_vid_hash_duration")]
     pub similar_videos_vid_hash_duration: u32,
-    #[serde(default = "default_similar_videos_crop_detect", deserialize_with = "deserialize_crop_detect_bool")]
+    #[serde(
+        default = "default_similar_videos_crop_detect",
+        deserialize_with = "deserialize_crop_detect_bool"
+    )]
     pub similar_videos_crop_detect: bool,
     #[serde(default = "default_similar_videos_window_count")]
     pub similar_videos_window_count: u32,
@@ -254,7 +268,8 @@ pub struct SettingsCustom {
     pub ignored_exif_tags: String,
     #[serde(default = "default_temporary_files_extensions")]
     pub temporary_files_extensions: String,
-    #[serde(default)]
+    /// Legacy per-preset column widths, only read to migrate them into `BasicSettings::column_sizes_fixed`.
+    #[serde(default, skip_serializing)]
     pub column_sizes: BTreeMap<String, Vec<f32>>,
 
     #[serde(default)]
@@ -278,6 +293,10 @@ pub struct SettingsCustom {
     #[serde(default = "default_video_optimizer_max_height")]
     pub popup_reencode_video_max_height: u32,
     #[serde(default)]
+    pub popup_reencode_video_limit_fps: bool,
+    #[serde(default = "default_video_optimizer_max_fps")]
+    pub popup_reencode_video_max_fps: u32,
+    #[serde(default)]
     pub popup_crop_video_overwrite_files: bool,
     #[serde(default)]
     pub popup_crop_video_reencode: bool,
@@ -286,6 +305,16 @@ pub struct SettingsCustom {
 
     #[serde(default)]
     pub popup_custom_select_save_restore: bool,
+
+    #[serde(default)]
+    pub disk_usage: DiskUsageSettings,
+    #[serde(default)]
+    pub file_search: FileSearchSettings,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_scopes: BTreeMap<String, ToolScopeOverride>,
+    /// Name of the folder set the folders of the preset come from
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_set: Option<String>,
 }
 
 impl Default for SettingsCustom {
@@ -316,6 +345,10 @@ pub struct BasicSettings {
     pub default_preset: i32,
     #[serde(default = "default_preset_names")]
     pub preset_names: Vec<String>,
+    #[serde(default)]
+    pub folder_sets: Vec<FolderSet>,
+    #[serde(default)]
+    pub default_folder_set: Option<String>,
     #[serde(default = "default_window_width")]
     pub window_width: u32,
     #[serde(default = "default_window_height")]
@@ -326,12 +359,21 @@ pub struct BasicSettings {
     pub dark_theme: bool,
     #[serde(default)]
     pub show_only_icons: bool,
+    #[serde(default)]
+    pub hidden_tools: Vec<String>,
     #[serde(default = "ttrue")]
     pub settings_load_windows_size_at_startup: bool,
     #[serde(default = "ttrue")]
     pub settings_load_tabs_sizes_at_startup: bool,
     #[serde(default = "ttrue")]
-    pub settings_limit_lines_of_messages: bool,
+    pub fill_column_widths: bool,
+    #[serde(default)]
+    pub column_sizes_fixed: BTreeMap<String, Vec<f32>>,
+    #[serde(default)]
+    pub column_sizes_fill: BTreeMap<String, Vec<f32>>,
+    /// Columns that keep their pixel width in fill mode (middle click on the header toggles it)
+    #[serde(default)]
+    pub column_locked: BTreeMap<String, Vec<bool>>,
     #[serde(default = "default_manual_application_scale")]
     pub manual_application_scale: f32,
     #[serde(default = "default_use_manual_application_scale")]
@@ -387,24 +429,19 @@ fn detect_language() -> String {
     LANGUAGE_LIST[lang_idx].short_name.to_string()
 }
 
-fn default_included_paths() -> Vec<PathBuf> {
-    let mut included_paths = Vec::new();
-    if let Ok(current_dir) = env::current_dir() {
-        included_paths.push(current_dir.to_string_lossy().to_string());
-    } else if let Some(home_dir) = home_dir() {
-        included_paths.push(home_dir.to_string_lossy().to_string());
-    } else if cfg!(target_family = "unix") {
-        included_paths.push("/".to_string());
-    } else {
-        // This could be set to default
-        included_paths.push("C:\\".to_string());
-    }
-    included_paths.sort();
-    included_paths.iter().map(PathBuf::from).collect::<Vec<_>>()
+pub(super) fn default_included_paths() -> Vec<PathBuf> {
+    let root = if cfg!(target_family = "unix") { "/" } else { "C:\\" };
+    let path = home_dir()
+        .or_else(|| env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from(root));
+    vec![path]
 }
 
-fn default_excluded_paths() -> Vec<PathBuf> {
-    let mut excluded_paths = DEFAULT_EXCLUDED_DIRECTORIES.iter().map(PathBuf::from).collect::<Vec<_>>();
+pub(super) fn default_excluded_paths() -> Vec<PathBuf> {
+    let mut excluded_paths = DEFAULT_EXCLUDED_DIRECTORIES
+        .iter()
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
     excluded_paths.sort();
     excluded_paths
 }
@@ -422,7 +459,10 @@ fn deserialize_crop_detect_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Resul
     impl serde::de::Visitor<'_> for BoolOrLegacyStr {
         type Value = bool;
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            write!(f, "bool or legacy crop-detect string (\"none\"/\"letterbox\"/\"motion\")")
+            write!(
+                f,
+                "bool or legacy crop-detect string (\"none\"/\"letterbox\"/\"motion\")"
+            )
         }
         fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<bool, E> {
             Ok(v)
@@ -493,7 +533,7 @@ fn default_biggest_files() -> i32 {
 pub(crate) fn default_image_similarity() -> i32 {
     DEFAULT_IMAGE_SIMILARITY
 }
-fn default_excluded_items() -> String {
+pub(super) fn default_excluded_items() -> String {
     DEFAULT_EXCLUDED_ITEMS.to_string()
 }
 
@@ -502,15 +542,13 @@ fn default_bad_names_restricted_charset() -> Vec<char> {
 }
 
 fn default_preset_names() -> Vec<String> {
-    let mut v = (0..(PRESET_NUMBER - 1)).map(|x| format!("Preset {}", x + 1)).collect::<Vec<_>>();
-    v.push(PRESET_NAME_RESERVED.to_string());
-    v
+    crate::settings::preset_list::default_preset_names()
 }
 
-fn minimum_file_size() -> i32 {
+pub(super) fn minimum_file_size() -> i32 {
     DEFAULT_MINIMUM_SIZE_KB
 }
-fn maximum_file_size() -> i32 {
+pub(super) fn maximum_file_size() -> i32 {
     DEFAULT_MAXIMUM_SIZE_KB
 }
 fn ttrue() -> bool {
@@ -573,6 +611,9 @@ pub(crate) fn default_video_optimizer_max_width() -> u32 {
 }
 pub(crate) fn default_video_optimizer_max_height() -> u32 {
     1920
+}
+pub(crate) fn default_video_optimizer_max_fps() -> u32 {
+    60
 }
 pub(crate) fn default_video_optimizer_image_threshold() -> u8 {
     1

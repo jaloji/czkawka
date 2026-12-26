@@ -1,27 +1,35 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::{mem, panic};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    mem, panic,
+    sync::{Arc, atomic::AtomicBool},
+};
 
-use bk_tree::BKTree;
 use crossbeam_channel::Sender;
 use fun_time::fun_time;
-use image::GenericImageView;
 use image_hasher::{FilterType, HashAlg, HasherConfig};
 use indexmap::{IndexMap, IndexSet};
 use log::{debug, error};
 use rayon::prelude::*;
 
-use crate::common::cache::{CACHE_IMAGE_VERSION, load_and_split_cache_generalized_by_path, save_and_connect_cache_generalized_by_path};
-use crate::common::dir_traversal::{DirTraversalBuilder, DirTraversalResult, inode, take_1_per_inode};
-use crate::common::image::get_dynamic_image_from_path;
-use crate::common::model::{ToolType, WorkContinueStatus};
-use crate::common::progress_data::{ProgressData, SimilarImagesStage, ToolStage};
-use crate::common::progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common};
-use crate::common::tool_data::{CommonData, CommonToolData};
-use crate::flc;
-use crate::tools::similar_images::{GeometricInvariance, Hamming, ImHash, ImagesEntry, SIMILAR_VALUES, SimilarImages, SimilarImagesParameters, SimilarityPreset};
+use crate::{
+    common::{
+        bk_tree::BKTree,
+        cache::{
+            CACHE_IMAGE_VERSION, load_and_split_cache_generalized_by_path, save_and_connect_cache_generalized_by_path,
+        },
+        dir_traversal::{DirTraversalBuilder, DirTraversalResult, inode, take_1_per_inode},
+        image::load_image_from_path,
+        model::{ToolType, WorkContinueStatus},
+        progress_data::{ProgressData, SimilarImagesStage, ToolStage},
+        progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common},
+        tool_data::{CommonData, CommonToolData},
+    },
+    flc,
+    tools::similar_images::{
+        GeometricInvariance, Hamming, ImHash, ImagesEntry, SIMILAR_VALUES, SimilarImages, SimilarImagesParameters,
+        SimilarityPreset,
+    },
+};
 
 impl SimilarImages {
     pub fn new(params: SimilarImagesParameters) -> Self {
@@ -38,7 +46,11 @@ impl SimilarImages {
     }
 
     #[fun_time(message = "check_for_similar_images", level = "debug")]
-    pub(crate) fn check_for_similar_images(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) -> WorkContinueStatus {
+    pub(crate) fn check_for_similar_images(
+        &mut self,
+        stop_flag: &Arc<AtomicBool>,
+        progress_sender: Option<&Sender<ProgressData>>,
+    ) -> WorkContinueStatus {
         let result = DirTraversalBuilder::new()
             .group_by(inode)
             .stop_flag(stop_flag)
@@ -48,7 +60,10 @@ impl SimilarImages {
             .run();
 
         match result {
-            DirTraversalResult::SuccessFiles { grouped_file_entries, warnings } => {
+            DirTraversalResult::SuccessFiles {
+                grouped_file_entries,
+                warnings,
+            } => {
                 self.common_data.text_messages.warnings.extend(warnings);
 
                 let progress_handler = prepare_thread_handler_common(
@@ -68,7 +83,11 @@ impl SimilarImages {
                         Some((inode, fes))
                     })
                     .while_some()
-                    .flat_map(if hide_hard_links { take_1_per_inode } else { |(_, fes)| fes })
+                    .flat_map(if hide_hard_links {
+                        take_1_per_inode
+                    } else {
+                        |(_, fes)| fes
+                    })
                     .map(|fe| {
                         let fe_str = fe.path.to_string_lossy().to_string();
                         let image_entry = fe.into_images_entry();
@@ -94,7 +113,13 @@ impl SimilarImages {
     }
 
     #[fun_time(message = "hash_images_load_cache", level = "debug")]
-    fn hash_images_load_cache(&mut self) -> (BTreeMap<String, ImagesEntry>, BTreeMap<String, ImagesEntry>, BTreeMap<String, ImagesEntry>) {
+    fn hash_images_load_cache(
+        &mut self,
+    ) -> (
+        BTreeMap<String, ImagesEntry>,
+        BTreeMap<String, ImagesEntry>,
+        BTreeMap<String, ImagesEntry>,
+    ) {
         load_and_split_cache_generalized_by_path(
             &get_similar_images_cache_file(
                 self.get_params().hash_size,
@@ -123,7 +148,11 @@ impl SimilarImages {
     }
 
     #[fun_time(message = "hash_images", level = "debug")]
-    pub(crate) fn hash_images(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) -> WorkContinueStatus {
+    pub(crate) fn hash_images(
+        &mut self,
+        stop_flag: &Arc<AtomicBool>,
+        progress_sender: Option<&Sender<ProgressData>>,
+    ) -> WorkContinueStatus {
         if self.images_to_check.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -180,12 +209,10 @@ impl SimilarImages {
     }
 
     fn collect_image_file_entry(&self, mut file_entry: ImagesEntry) -> Result<ImagesEntry, String> {
-        let img = get_dynamic_image_from_path(&file_entry.path.to_string_lossy(), None)?.image;
+        let img = load_image_from_path(&file_entry.path.to_string_lossy(), None)?.image;
 
-        let dimensions = img.dimensions();
-
-        file_entry.width = dimensions.0;
-        file_entry.height = dimensions.1;
+        file_entry.width = img.width();
+        file_entry.height = img.height();
 
         let hasher_config = HasherConfig::new()
             .hash_size(self.get_params().hash_size as u32, self.get_params().hash_size as u32)
@@ -202,7 +229,10 @@ impl SimilarImages {
         if hashes.is_empty() {
             return;
         }
-        let entry_for_map = ImagesEntry { hashes: Vec::new(), ..file_entry };
+        let entry_for_map = ImagesEntry {
+            hashes: Vec::new(),
+            ..file_entry
+        };
 
         for hash in hashes {
             if !Self::is_hash_valid(&hash) {
@@ -216,9 +246,9 @@ impl SimilarImages {
         }
     }
 
-    fn compute_hashes_for_image(&self, image: &image::DynamicImage, hasher: &image_hasher::Hasher) -> Vec<ImHash> {
+    fn compute_hashes_for_image(&self, image: &imagia::Image, hasher: &image_hasher::Hasher) -> Vec<ImHash> {
         let mut hashes: BTreeSet<ImHash> = BTreeSet::new();
-        let mut push_hash = |img: &image::DynamicImage| {
+        let mut push_hash = |img: &imagia::Image| {
             let hash = hasher.hash_image(img);
             hashes.insert(hash.as_bytes().to_vec());
         };
@@ -228,16 +258,16 @@ impl SimilarImages {
         match self.get_params().geometric_invariance {
             GeometricInvariance::Off => {}
             GeometricInvariance::MirrorFlip => {
-                push_hash(&image.fliph());
-                push_hash(&image.flipv());
+                push_hash(&image.flip_horizontal());
+                push_hash(&image.flip_vertical());
             }
             GeometricInvariance::MirrorFlipRotate90 => {
-                let flipped = image.fliph();
+                let flipped = image.flip_horizontal();
                 let flipped_rotate90 = flipped.rotate90();
                 let flipped_rotate270 = flipped.rotate270();
 
                 push_hash(&flipped);
-                push_hash(&image.flipv());
+                push_hash(&image.flip_vertical());
                 push_hash(&image.rotate90());
                 push_hash(&image.rotate180());
                 push_hash(&image.rotate270());
@@ -255,8 +285,11 @@ impl SimilarImages {
 
     // Split hashes at 2 parts, base hashes and hashes to compare, 3 argument is set of hashes with multiple images
     #[fun_time(message = "split_hashes", level = "debug")]
-    fn split_hashes(&mut self, all_hashed_images: &IndexMap<ImHash, Vec<ImagesEntry>>) -> (Vec<ImHash>, IndexSet<ImHash>) {
-        let hashes_with_multiple_images: IndexSet<ImHash> = all_hashed_images
+    fn split_hashes(
+        &mut self,
+        all_hashed_images: &IndexMap<ImHash, Vec<ImagesEntry>>,
+    ) -> (Vec<ImHash>, IndexSet<ImHash>) {
+        let mut hashes_with_multiple_images: IndexSet<ImHash> = all_hashed_images
             .iter()
             .filter_map(|(hash, vec_file_entry)| {
                 if vec_file_entry.len() >= 2 {
@@ -272,13 +305,20 @@ impl SimilarImages {
 
             all_hashed_images.iter().for_each(|(hash, vec_file_entry)| {
                 for file_entry in vec_file_entry {
-                    if is_in_reference_folder(&self.common_data.directories.reference_directories, &file_entry.path) {
+                    if self
+                        .common_data
+                        .directories
+                        .is_in_referenced_directory(&file_entry.path)
+                    {
                         files_from_referenced_folders.entry(hash.clone()).or_default();
                     } else {
                         normal_files.entry(hash.clone()).or_default();
                     }
                 }
             });
+
+            // A group master must contain a reference file, so working-only copies have to stay matchable as children
+            hashes_with_multiple_images.retain(|hash| files_from_referenced_folders.contains_key(hash));
 
             for hash in normal_files.into_keys() {
                 self.bktree.add(hash);
@@ -310,7 +350,7 @@ impl SimilarImages {
             // If hash contains other hasher OR multiple images are available for checked hash
             if child_number > 0 || hashes_with_multiple_images.contains(&parent_hash) {
                 let vec_fe = all_hashed_images[&parent_hash].clone();
-                collected_similar_images.insert(parent_hash.clone(), vec_fe);
+                collected_similar_images.insert(parent_hash, vec_fe);
             }
         }
 
@@ -338,7 +378,12 @@ impl SimilarImages {
         // Don't use hashes with multiple images in bktree, because they will always be master of group and cannot be find by other hashes
         let (base_hashes, hashes_with_multiple_images) = self.split_hashes(all_hashed_images);
 
-        let progress_handler = prepare_thread_handler_common(progress_sender, ToolStage::SimilarImages(SimilarImagesStage::ComparingHashes), base_hashes.len(), 0);
+        let progress_handler = prepare_thread_handler_common(
+            progress_sender,
+            ToolStage::SimilarImages(SimilarImagesStage::ComparingHashes),
+            base_hashes.len(),
+            0,
+        );
 
         let mut hashes_parents: IndexMap<ImHash, u32> = Default::default(); // Hashes used as parent (hash, children_number_of_hash)
         let mut hashes_similarity: IndexMap<ImHash, (ImHash, u32)> = Default::default(); // Hashes used as child, (parent_hash, similarity)
@@ -361,7 +406,9 @@ impl SimilarImages {
                         .bktree
                         .find(hash_to_check, tolerance)
                         .filter(|(similarity, compared_hash)| {
-                            *similarity != 0 && !hashes_parents.contains_key(*compared_hash) && !hashes_with_multiple_images.contains(*compared_hash)
+                            *similarity != 0
+                                && !hashes_parents.contains_key(*compared_hash)
+                                && !hashes_with_multiple_images.contains(*compared_hash)
                         })
                         .filter(|(similarity, compared_hash)| {
                             if let Some((_, other_similarity_with_parent)) = hashes_similarity.get(*compared_hash) {
@@ -381,7 +428,9 @@ impl SimilarImages {
                 })
                 .while_some()
                 // TODO - this filter move to into_par_iter above
-                .filter(|(original_hash, vec_similar_hashes)| !vec_similar_hashes.is_empty() || hashes_with_multiple_images.contains(*original_hash))
+                .filter(|(original_hash, vec_similar_hashes)| {
+                    !vec_similar_hashes.is_empty() || hashes_with_multiple_images.contains(*original_hash)
+                })
                 .collect::<Vec<_>>();
 
             if check_if_stop_received(stop_flag) {
@@ -389,7 +438,12 @@ impl SimilarImages {
                 return WorkContinueStatus::Stop;
             }
 
-            SimilarImages::connect_results_simplified(partial_results, &mut hashes_parents, &mut hashes_similarity, &hashes_with_multiple_images);
+            SimilarImages::connect_results_simplified(
+                partial_results,
+                &mut hashes_parents,
+                &mut hashes_similarity,
+                &hashes_with_multiple_images,
+            );
         }
         // To avoid situations in simplified connector we don't add such hashes to results
         for multiple_image_hash in &hashes_with_multiple_images {
@@ -407,7 +461,13 @@ impl SimilarImages {
             all_hashed_images,
             "post-grouping",
         );
-        self.collect_hash_compare_result(hashes_parents, &hashes_with_multiple_images, all_hashed_images, collected_similar_images, hashes_similarity);
+        self.collect_hash_compare_result(
+            hashes_parents,
+            &hashes_with_multiple_images,
+            all_hashed_images,
+            collected_similar_images,
+            hashes_similarity,
+        );
 
         WorkContinueStatus::Continue
     }
@@ -447,16 +507,17 @@ impl SimilarImages {
                 continue;
             }
 
-            let compared_hash_parent = if let Some((other_parent_hash, other_similarity)) = hashes_similarity.get(compared_hash) {
-                if *other_similarity > similarity {
-                    Some(other_parent_hash.clone())
+            let compared_hash_parent =
+                if let Some((other_parent_hash, other_similarity)) = hashes_similarity.get(compared_hash) {
+                    if *other_similarity > similarity {
+                        Some(other_parent_hash.clone())
+                    } else {
+                        // Have parent, but with lower similarity, so skipping this one
+                        continue;
+                    }
                 } else {
-                    // Have parent, but with lower similarity, so skipping this one
-                    continue;
-                }
-            } else {
-                None
-            };
+                    None
+                };
 
             // If current checked hash, have parent, first we must check if similarity between them is lower than checked item
             if let Some((current_parent_hash, current_similarity_with_parent)) = hashes_similarity.get(original_hash) {
@@ -465,7 +526,9 @@ impl SimilarImages {
                     continue;
                 }
 
-                let children_count = hashes_parents.get_mut(current_parent_hash).expect("Cannot find parent hash");
+                let children_count = hashes_parents
+                    .get_mut(current_parent_hash)
+                    .expect("Cannot find parent hash");
                 *children_count -= 1;
                 let left_any_children = *children_count != 0;
 
@@ -489,13 +552,19 @@ impl SimilarImages {
             hashes_similarity.insert(compared_hash.clone(), (original_hash.clone(), similarity));
 
             if let Some(compared_hash_parent) = compared_hash_parent {
-                *hashes_parents.get_mut(&compared_hash_parent).expect("Cannot find parent hash") -= 1;
+                *hashes_parents
+                    .get_mut(&compared_hash_parent)
+                    .expect("Cannot find parent hash") -= 1;
             }
         }
     }
 
     #[fun_time(message = "find_similar_hashes", level = "debug")]
-    pub(crate) fn find_similar_hashes(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) -> WorkContinueStatus {
+    pub(crate) fn find_similar_hashes(
+        &mut self,
+        stop_flag: &Arc<AtomicBool>,
+        progress_sender: Option<&Sender<ProgressData>>,
+    ) -> WorkContinueStatus {
         if self.image_hashes.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -514,7 +583,13 @@ impl SimilarImages {
                     collected_similar_images.insert(hash, vec_file_entry);
                 }
             }
-        } else if self.compare_hashes_with_non_zero_tolerance(&all_hashed_images, &mut collected_similar_images, progress_sender, stop_flag, tolerance) == WorkContinueStatus::Stop
+        } else if self.compare_hashes_with_non_zero_tolerance(
+            &all_hashed_images,
+            &mut collected_similar_images,
+            progress_sender,
+            stop_flag,
+            tolerance,
+        ) == WorkContinueStatus::Stop
         {
             return WorkContinueStatus::Stop;
         }
@@ -641,7 +716,10 @@ impl SimilarImages {
     #[fun_time(message = "remove_multiple_records_from_reference_folders", level = "debug")]
     fn remove_multiple_records_from_reference_folders(&mut self) {
         if self.common_data.use_reference_folders {
-            self.similar_referenced_vectors = self.common_data.directories.filter_reference_folders(mem::take(&mut self.similar_vectors));
+            self.similar_referenced_vectors = self
+                .common_data
+                .directories
+                .filter_reference_folders(mem::take(&mut self.similar_vectors));
         }
     }
 
@@ -688,7 +766,10 @@ impl SimilarImages {
             }
         }
 
-        assert!(!found, "Found Invalid entries - invariant violations detected - check error log above");
+        assert!(
+            !found,
+            "Found Invalid entries - invariant violations detected - check error log above"
+        );
     }
 }
 
@@ -756,10 +837,6 @@ impl DisjointSet {
     }
 }
 
-fn is_in_reference_folder(reference_directories: &[PathBuf], path: &Path) -> bool {
-    reference_directories.iter().any(|e| path.starts_with(e))
-}
-
 #[expect(clippy::indexing_slicing)] // Because hash size is validated before
 pub fn get_string_from_similarity(similarity: u32, hash_size: u8) -> String {
     let index_preset = match hash_size {
@@ -785,7 +862,9 @@ pub fn get_string_from_similarity(similarity: u32, hash_size: u8) -> String {
     } else if similarity <= SIMILAR_VALUES[index_preset][5] {
         flc!("core_similarity_minimal")
     } else {
-        panic!("Invalid similarity value {similarity} for hash size {hash_size} (index {index_preset}) (caller is responsible for validating this)");
+        panic!(
+            "Invalid similarity value {similarity} for hash size {hash_size} (index {index_preset}) (caller is responsible for validating this)"
+        );
     }
 }
 
@@ -901,7 +980,12 @@ fn check_for_duplicated_things(
     assert!(!found_broken_thing);
 }
 
-pub fn get_similar_images_cache_file(hash_size: u8, hash_alg: HashAlg, image_filter: FilterType, geometric_invariance: GeometricInvariance) -> String {
+pub fn get_similar_images_cache_file(
+    hash_size: u8,
+    hash_alg: HashAlg,
+    image_filter: FilterType,
+    geometric_invariance: GeometricInvariance,
+) -> String {
     format!(
         "cache_similar_images_{hash_size}_{}_{}_{}_{}.bin",
         convert_algorithm_to_string(hash_alg),
@@ -913,18 +997,22 @@ pub fn get_similar_images_cache_file(hash_size: u8, hash_alg: HashAlg, image_fil
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::sync::Arc;
+    use std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
 
-    use bk_tree::BKTree;
-    use image::imageops::FilterType;
-    use image_hasher::HashAlg;
+    use image_hasher::{FilterType, HashAlg};
     use indexmap::IndexMap;
     use rand::RngExt;
 
     use super::*;
-    use crate::common::tool_data::CommonData;
-    use crate::tools::similar_images::{GeometricInvariance, Hamming, ImHash, ImagesEntry, SimilarImages, SimilarImagesParameters};
+    use crate::{
+        common::{bk_tree::BKTree, tool_data::CommonData},
+        tools::similar_images::{
+            GeometricInvariance, Hamming, ImHash, ImagesEntry, SimilarImages, SimilarImagesParameters,
+        },
+    };
 
     fn get_default_parameters() -> SimilarImagesParameters {
         SimilarImagesParameters {
@@ -956,7 +1044,10 @@ mod tests {
                         *byte = rng.random::<u8>();
                     }
                 }
-                add_hashes(&mut similar_images.image_hashes, vec![create_random_file_entry(entry, &format!("file_{i}.txt"))]);
+                add_hashes(
+                    &mut similar_images.image_hashes,
+                    vec![create_random_file_entry(entry, &format!("file_{i}.txt"))],
+                );
             }
 
             similar_images.find_similar_hashes(&Arc::default(), None);
@@ -977,7 +1068,10 @@ mod tests {
             let count = 1000 + rng.random::<u32>() % 4000;
             for i in 0..count {
                 let hash: Vec<u8> = (0..8).map(|_| rng.random::<u8>()).collect();
-                add_hashes(&mut similar_images.image_hashes, vec![create_random_file_entry(hash, &format!("large_{i}.jpg"))]);
+                add_hashes(
+                    &mut similar_images.image_hashes,
+                    vec![create_random_file_entry(hash, &format!("large_{i}.jpg"))],
+                );
             }
 
             similar_images.find_similar_hashes(&Arc::default(), None);
@@ -997,7 +1091,10 @@ mod tests {
             let count = rng.random::<u32>() % 500;
             for i in 0..count {
                 let hash = vec![rng.random::<u8>() % 4, 0, 0, 0, 0, 0, 0, 0];
-                add_hashes(&mut similar_images.image_hashes, vec![create_random_file_entry(hash, &format!("t0_{i}.jpg"))]);
+                add_hashes(
+                    &mut similar_images.image_hashes,
+                    vec![create_random_file_entry(hash, &format!("t0_{i}.jpg"))],
+                );
             }
 
             similar_images.find_similar_hashes(&Arc::default(), None);
@@ -1005,7 +1102,10 @@ mod tests {
             for group in similar_images.get_similar_images() {
                 let first_hash = &group[0].hashes;
                 for entry in group {
-                    assert_eq!(&entry.hashes, first_hash, "tolerance-0 group contains entries with different hashes");
+                    assert_eq!(
+                        &entry.hashes, first_hash,
+                        "tolerance-0 group contains entries with different hashes"
+                    );
                 }
                 assert!(group.len() >= 2, "group must have at least 2 entries");
             }
@@ -1031,15 +1131,26 @@ mod tests {
                 let hash: Vec<u8> = (0..8).map(|_| rng.random::<u8>() % 8).collect();
                 let dir = if rng.random::<bool>() { &ref_dir } else { &non_ref_dir };
                 let path = dir.join(format!("img_{i}.jpg")).to_string_lossy().into_owned();
-                add_hashes(&mut similar_images.image_hashes, vec![create_random_file_entry(hash, &path)]);
+                add_hashes(
+                    &mut similar_images.image_hashes,
+                    vec![create_random_file_entry(hash, &path)],
+                );
             }
 
             similar_images.find_similar_hashes(&Arc::default(), None);
 
             for (master, similars) in similar_images.get_similar_images_referenced() {
-                assert!(master.path.starts_with(&ref_dir), "master {:?} is not in reference dir", master.path);
+                assert!(
+                    master.path.starts_with(&ref_dir),
+                    "master {:?} is not in reference dir",
+                    master.path
+                );
                 for s in similars {
-                    assert!(!s.path.starts_with(&ref_dir), "similar {:?} must not be in reference dir", s.path);
+                    assert!(
+                        !s.path.starts_with(&ref_dir),
+                        "similar {:?} must not be in reference dir",
+                        s.path
+                    );
                 }
             }
         }
@@ -1084,7 +1195,10 @@ mod tests {
 
             let result_a = run_once(&entries);
             let result_b = run_once(&entries);
-            assert_eq!(result_a, result_b, "non-deterministic output for tolerance={tolerance} count={count}");
+            assert_eq!(
+                result_a, result_b,
+                "non-deterministic output for tolerance={tolerance} count={count}"
+            );
         }
     }
 
@@ -1096,7 +1210,7 @@ mod tests {
         for _ in 0..200 {
             let hash: Vec<u8> = (0..8).map(|_| rng.random::<u8>()).collect();
             let fe1 = create_random_file_entry(hash.clone(), "a.jpg");
-            let fe2 = create_random_file_entry(hash.clone(), "b.jpg");
+            let fe2 = create_random_file_entry(hash, "b.jpg");
 
             let mut parameters = get_default_parameters();
             parameters.max_difference = 0;
@@ -1133,12 +1247,21 @@ mod tests {
             let fe4 = create_random_file_entry(vec![1, 1, 1, 1, 1, 1, 1, 2], "rrt.txt");
             let fe5 = create_random_file_entry(vec![1, 1, 1, 1, 1, 1, 1, 2], "bld.txt");
 
-            add_hashes(&mut similar_images.image_hashes, vec![fe1.clone(), fe2.clone(), fe3.clone(), fe4.clone(), fe5.clone()]);
+            add_hashes(
+                &mut similar_images.image_hashes,
+                vec![fe1.clone(), fe2.clone(), fe3.clone(), fe4.clone(), fe5.clone()],
+            );
 
             similar_images.find_similar_hashes(&Arc::default(), None);
             assert_eq!(similar_images.get_similar_images().len(), 2);
-            let first_group = similar_images.get_similar_images()[0].iter().map(|e| &e.path).collect::<Vec<_>>();
-            let second_group = similar_images.get_similar_images()[1].iter().map(|e| &e.path).collect::<Vec<_>>();
+            let first_group = similar_images.get_similar_images()[0]
+                .iter()
+                .map(|e| &e.path)
+                .collect::<Vec<_>>();
+            let second_group = similar_images.get_similar_images()[1]
+                .iter()
+                .map(|e| &e.path)
+                .collect::<Vec<_>>();
             // Initial order is not guaranteed, so we need to check both options
             if first_group.contains(&&fe1.path) {
                 assert_eq!(first_group, vec![&fe1.path, &fe2.path]);
@@ -1380,12 +1503,21 @@ mod tests {
             similar_images.find_similar_hashes(&Arc::default(), None);
             let res = similar_images.get_similar_images();
             assert_eq!(res.len(), 1);
-            let mut path = res[0].iter().map(|e| e.path.to_string_lossy().to_string()).collect::<Vec<_>>();
+            let mut path = res[0]
+                .iter()
+                .map(|e| e.path.to_string_lossy().to_string())
+                .collect::<Vec<_>>();
             path.sort();
             if res[0].len() == 3 {
-                assert_eq!(path, vec!["abc.txt".to_string(), "bcd.txt".to_string(), "rrd.txt".to_string()]);
+                assert_eq!(
+                    path,
+                    vec!["abc.txt".to_string(), "bcd.txt".to_string(), "rrd.txt".to_string()]
+                );
             } else if res[0].len() == 2 {
-                assert!(path == vec!["abc.txt".to_string(), "bcd.txt".to_string()] || path == vec!["bcd.txt".to_string(), "rrd.txt".to_string()]);
+                assert!(
+                    path == vec!["abc.txt".to_string(), "bcd.txt".to_string()]
+                        || path == vec!["bcd.txt".to_string(), "rrd.txt".to_string()]
+                );
             } else {
                 panic!("Invalid number of items");
             }
@@ -1494,6 +1626,26 @@ mod tests {
     }
 
     #[test]
+    fn test_reference_matches_near_hash_held_by_two_working_files() {
+        let mut parameters = get_default_parameters();
+        parameters.max_difference = 3;
+        let mut similar_images = SimilarImages::new(parameters);
+        similar_images.set_use_reference_folders(true);
+        similar_images.common_data.directories.reference_directories = vec![PathBuf::from("/home/rr/")];
+
+        let reference = create_random_file_entry(vec![1, 1, 1, 1, 1, 1, 1, 0b0001], "/home/rr/master.txt");
+        let edit = create_random_file_entry(vec![1, 1, 1, 1, 1, 1, 1, 0b0011], "/home/kk/edit.txt");
+        let edit_copy = create_random_file_entry(vec![1, 1, 1, 1, 1, 1, 1, 0b0011], "/home/kk/edit_copy.txt");
+        add_hashes(&mut similar_images.image_hashes, vec![reference, edit, edit_copy]);
+
+        similar_images.find_similar_hashes(&Arc::default(), None);
+        let res = similar_images.get_similar_images_referenced();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].0.path, PathBuf::from("/home/rr/master.txt"));
+        assert_eq!(res[0].1.len(), 2);
+    }
+
+    #[test]
     fn test_reference_union() {
         for _ in 0..100 {
             let mut parameters = get_default_parameters();
@@ -1547,6 +1699,51 @@ mod tests {
         assert_eq!(similarity, 1);
     }
 
+    // Expected values were produced with the original bk-tree crate, so they guard against grouping regressions
+    #[test]
+    fn test_grouping_of_clustered_hashes_matches_reference_values() {
+        use rand::{SeedableRng, rngs::StdRng};
+
+        let cases = [
+            (8usize, 3u32, 1u64, (796usize, 2265usize, 2747u64)),
+            (8, 8, 2, (893, 2781, 9490)),
+            (32, 5, 3, (768, 2199, 4534)),
+            (32, 20, 4, (847, 2671, 23509)),
+            (128, 10, 5, (772, 2309, 9717)),
+        ];
+        for (byte_size, tolerance, seed, expected) in cases {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let mut parameters = get_default_parameters();
+            parameters.max_difference = tolerance;
+            let mut similar_images = SimilarImages::new(parameters);
+            let mut file_number = 0;
+            while file_number < 4000 {
+                let base: Vec<u8> = (0..byte_size).map(|_| rng.random_range(0..4u8) * 0x55).collect();
+                for _ in 0..rng.random_range(1..6) {
+                    let mut hash = base.clone();
+                    for _ in 0..rng.random_range(0..(tolerance as usize + 2)) {
+                        let bit = rng.random_range(0..byte_size * 8);
+                        if let Some(byte) = hash.get_mut(bit / 8) {
+                            *byte ^= 1 << (bit % 8);
+                        }
+                    }
+                    let entry = create_random_file_entry(hash, &format!("file_{file_number:05}.txt"));
+                    add_hashes(&mut similar_images.image_hashes, vec![entry]);
+                    file_number += 1;
+                }
+            }
+            similar_images.find_similar_hashes(&Arc::default(), None);
+            let groups = similar_images.get_similar_images();
+            let files_count: usize = groups.iter().map(Vec::len).sum();
+            let difference_sum: u64 = groups.iter().flatten().map(|entry| u64::from(entry.difference)).sum();
+            assert_eq!(
+                (groups.len(), files_count, difference_sum),
+                expected,
+                "byte_size={byte_size} tolerance={tolerance}"
+            );
+        }
+    }
+
     fn add_hashes(hashmap: &mut IndexMap<ImHash, Vec<ImagesEntry>>, file_entries: Vec<ImagesEntry>) {
         for fe in file_entries {
             for hash in &fe.hashes {
@@ -1577,7 +1774,15 @@ mod connect_results_tests {
 
     #[test]
     fn test_connect_results_real_case() {
-        let params = SimilarImagesParameters::new(10, 8, HashAlg::Gradient, FilterType::Lanczos3, false, false, GeometricInvariance::Off);
+        let params = SimilarImagesParameters::new(
+            10,
+            8,
+            HashAlg::Gradient,
+            FilterType::Lanczos3,
+            false,
+            false,
+            GeometricInvariance::Off,
+        );
         let _finder = SimilarImages::new(params);
 
         let hash1: ImHash = vec![59, 41, 53, 27, 19, 143, 228, 228];
@@ -1597,7 +1802,12 @@ mod connect_results_tests {
         assert_eq!(hashes_parents.len(), 0);
         assert_eq!(hashes_similarity.len(), 0);
 
-        SimilarImages::connect_results_simplified(partial_results, &mut hashes_parents, &mut hashes_similarity, &hashes_with_multiple_images);
+        SimilarImages::connect_results_simplified(
+            partial_results,
+            &mut hashes_parents,
+            &mut hashes_similarity,
+            &hashes_with_multiple_images,
+        );
 
         assert_eq!(hashes_parents.len(), 1);
         assert_eq!(hashes_similarity.len(), 2);

@@ -1,4 +1,6 @@
+import { PopupCloseButton } from "../components/popup_base.slint";
 import { Button, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import { PopupBackdrop } from "../components/popup_backdrop.slint";
 import { ColorPalette } from "../globals/color_palette.slint";
 import { Translations } from "../globals/translations.slint";
 import { FontSizes } from "../globals/fonts.slint";
@@ -6,6 +8,9 @@ import { GuiState } from "../globals/gui_state.slint";
 
 export component PopupCleanCache inherits Rectangle {
     callback show_popup();
+    public function close_popup() {
+        popup_window.close();
+    }
     callback start_cleaning();
     callback stop_cleaning();
 
@@ -17,9 +22,11 @@ export component PopupCleanCache inherits Rectangle {
     popup_window := PopupWindow {
         width: popup_width;
         height: popup_height;
-        x: (parent.width - popup_width) / 2.0;
-        y: (parent.height - self.height) / 2.0;
+        x: round(((parent.width - popup_width) / 2.0) / 1px) * 1px;
+        y: round(((parent.height - self.height) / 2.0) / 1px) * 1px;
         close-policy: PopupClosePolicy.no-auto-close;
+
+        PopupBackdrop { }
 
         Rectangle {
             width: parent.width;
@@ -40,6 +47,16 @@ export component PopupCleanCache inherits Rectangle {
                         vertical-alignment: center;
                         horizontal-alignment: center;
                         font-size: FontSizes.normal;
+                        font-weight: 700;
+                    }
+
+                    PopupCloseButton {
+                        x: parent.width - self.width - 6px;
+                        y: (parent.height - self.height) / 2;
+                        enabled: !GuiState.cache_cleaning_is_cleaning;
+                        clicked => {
+                            popup_window.close();
+                        }
                     }
                 }
 
@@ -167,6 +184,7 @@ export component PopupCleanCache inherits Rectangle {
                     spacing: 10px;
 
                     if !GuiState.cache_cleaning_is_cleaning && !GuiState.cache_cleaning_finished: Button {
+                        enabled: !GuiState.any_scan_running && !GuiState.processing_running;
                         text <=> Translations.clean_button_text;
                         clicked => {
                             GuiState.cache_cleaning_is_cleaning = true;

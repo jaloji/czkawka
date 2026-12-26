@@ -93,10 +93,12 @@ component CompareInfoBar inherits Rectangle {
 }
 
 export component ImageCompareOverlay inherits Rectangle {
-    private property <bool> info_visible: false;
-    private property <bool> diff_mode: false;
-    private property <bool> split_mode: false;
-    private property <bool> transparent_mode: false;
+    // The mode the view opens in, set only by the screenshot mode: 0 plain, 1 info bar, 2 difference, 3 split, 4 transparent
+    in property <int> shot_mode: 0;
+    private property <bool> info_visible: root.shot_mode == 1;
+    private property <bool> diff_mode: root.shot_mode == 2;
+    private property <bool> split_mode: root.shot_mode == 3;
+    private property <bool> transparent_mode: root.shot_mode == 4;
     private property <float> overlay_split_pos: 0.5;
     private property <float> overlay_alpha: 0.5;
 
@@ -108,6 +110,8 @@ export component ImageCompareOverlay inherits Rectangle {
         GuiState.compare_right_idx < GuiState.compare_images.length;
 
     private property <bool> resolution_mismatch: left_valid && right_valid && GuiState.compare_images[GuiState.compare_left_idx].resolution != GuiState.compare_images[GuiState.compare_right_idx].resolution;
+
+    private property <length> compare_pane_seam_padding: 1px;
 
     background: ColorPalette.compare_main_background;
 
@@ -323,46 +327,66 @@ export component ImageCompareOverlay inherits Rectangle {
                 }
             }
 
-            if split_mode && !diff_mode: Rectangle {
+            if split_mode && !diff_mode: VerticalLayout {
                 width: parent.width; height: parent.height;
-                background: ColorPalette.compare_image_panel_background;
-                border-radius: 4px; clip: true;
+                padding: 2px;
 
-                // Left clip: shows left portion of the left image
-                Rectangle {
-                    clip: true;
-                    x: 0px; y: 0px;
-                    width: main-image-area.width * overlay_split_pos;
-                    height: main-image-area.height;
-                    Image {
+                split-stage := Rectangle {
+                    vertical-stretch: 1.0;
+                    horizontal-stretch: 1.0;
+
+                    property <length> split_x: split-stage.width * overlay_split_pos;
+
+                    // Left clip: shows left portion of the left image
+                    Rectangle {
+                        clip: true;
                         x: 0px; y: 0px;
-                        width: main-image-area.width;
-                        height: main-image-area.height;
-                        source: GuiState.compare_left_image;
-                        image-fit: ImageFit.contain;
-                    }
-                }
+                        width: split_x + compare_pane_seam_padding;
+                        height: split-stage.height;
+                        background: ColorPalette.compare_image_panel_background;
+                        border-width: 2px;
+                        border-color: ColorPalette.compare_left_value_color;
+                        border-radius: 4px;
+                        border-top-right-radius: 0;
+                        border-bottom-right-radius: 0;
 
-                // Right clip: shows right portion of the right image
-                Rectangle {
-                    clip: true;
-                    x: main-image-area.width * overlay_split_pos; y: 0px;
-                    width: main-image-area.width * (1 - overlay_split_pos);
-                    height: main-image-area.height;
-                    Image {
-                        x: -(main-image-area.width * overlay_split_pos); y: 0px;
-                        width: main-image-area.width;
-                        height: main-image-area.height;
-                        source: GuiState.compare_right_image;
-                        image-fit: ImageFit.contain;
+                        Image {
+                            x: 0px; y: 0px;
+                            width: split-stage.width;
+                            height: split-stage.height;
+                            source: GuiState.compare_left_image;
+                            image-fit: ImageFit.contain;
+                        }
                     }
-                }
 
-                // Divider line at the split position
-                Rectangle {
-                    x: main-image-area.width * overlay_split_pos - 1px; y: 0px;
-                    width: 2px; height: main-image-area.height;
-                    background: ColorPalette.compare_split_divider_color;
+                    // Right clip: shows right portion of the right image
+                    Rectangle {
+                        clip: true;
+                        x: split_x - compare_pane_seam_padding; y: 0px;
+                        width: split-stage.width - split_x + compare_pane_seam_padding;
+                        height: split-stage.height;
+                        background: ColorPalette.compare_image_panel_background;
+                        border-width: 2px;
+                        border-color: ColorPalette.compare_right_value_color;
+                        border-radius: 4px;
+                        border-top-left-radius: 0;
+                        border-bottom-left-radius: 0;
+
+                        Image {
+                            x: -split_x; y: 0px;
+                            width: split-stage.width;
+                            height: split-stage.height;
+                            source: GuiState.compare_right_image;
+                            image-fit: ImageFit.contain;
+                        }
+                    }
+
+                    // Divider line at the split position
+                    Rectangle {
+                        x: split_x - compare_pane_seam_padding; y: 0px;
+                        width: 2px; height: split-stage.height;
+                        background: ColorPalette.compare_split_divider_color;
+                    }
                 }
             }
 
@@ -388,14 +412,18 @@ export component ImageCompareOverlay inherits Rectangle {
 
                 VerticalLayout {
                     x: 0px; y: 0px;
-                    width: (parent.width - 1px) / 2; height: parent.height;
+                    width: (parent.width - compare_pane_seam_padding) / 2; height: parent.height;
                     padding: 2px;
+                    padding-right: compare_pane_seam_padding;
                     Rectangle {
                         vertical-stretch: 1.0;
                         Rectangle {
                             width: parent.width; height: parent.height;
                             background: ColorPalette.compare_image_panel_background;
-                            border-radius: 4px; clip: true;
+                            border-radius: 4px;
+                            border-width: 2px;
+                            border-color: ColorPalette.compare_left_value_color;
+                            clip: true;
                             Preview {
                                 width: parent.width; height: parent.height;
                                 source: GuiState.compare_left_image;
@@ -406,29 +434,28 @@ export component ImageCompareOverlay inherits Rectangle {
                             x: parent.width - self.width - 6px;
                             y: parent.height - self.height - 6px;
                             width: 38px; height: 34px;
-                            text: (left_valid && GuiState.compare_images[GuiState.compare_left_idx].checked) ? "✓" : "□";
+                            icon: (left_valid && GuiState.compare_images[GuiState.compare_left_idx].checked) ? @image-url("../icons/check.svg") : @image-url("../icons/square.svg");
+                            colorize-icon: true;
                             checked: left_valid && GuiState.compare_images[GuiState.compare_left_idx].checked;
                             clicked => { Callabler.compare_toggle_checkbox(GuiState.compare_left_idx); }
                         }
                     }
                 }
 
-                Rectangle {
-                    x: (parent.width - 1px) / 2; y: 0px;
-                    width: 1px; height: parent.height;
-                    background: ColorPalette.compare_divider_color;
-                }
-
                 VerticalLayout {
-                    x: (parent.width + 1px) / 2; y: 0px;
-                    width: (parent.width - 1px) / 2; height: parent.height;
+                    x: (parent.width + compare_pane_seam_padding) / 2; y: 0px;
+                    width: (parent.width - compare_pane_seam_padding) / 2; height: parent.height;
                     padding: 2px;
+                    padding-left: compare_pane_seam_padding;
                     Rectangle {
                         vertical-stretch: 1.0;
                         Rectangle {
                             width: parent.width; height: parent.height;
                             background: ColorPalette.compare_image_panel_background;
-                            border-radius: 4px; clip: true;
+                            border-radius: 4px;
+                            border-width: 2px;
+                            border-color: ColorPalette.compare_right_value_color;
+                            clip: true;
                             Preview {
                                 width: parent.width; height: parent.height;
                                 source: GuiState.compare_right_image;
@@ -439,7 +466,8 @@ export component ImageCompareOverlay inherits Rectangle {
                             x: 6px;
                             y: parent.height - self.height - 6px;
                             width: 38px; height: 34px;
-                            text: (right_valid && GuiState.compare_images[GuiState.compare_right_idx].checked) ? "✓" : "□";
+                            icon: (right_valid && GuiState.compare_images[GuiState.compare_right_idx].checked) ? @image-url("../icons/check.svg") : @image-url("../icons/square.svg");
+                            colorize-icon: true;
                             checked: right_valid && GuiState.compare_images[GuiState.compare_right_idx].checked;
                             clicked => { Callabler.compare_toggle_checkbox(GuiState.compare_right_idx); }
                         }
@@ -486,7 +514,7 @@ export component ImageCompareOverlay inherits Rectangle {
 
         ScrollView {
             height: 155px; vertical-stretch: 0;
-            viewport-width: GuiState.compare_images.length * 135px;
+            content-width: GuiState.compare_images.length * 135px;
 
             HorizontalLayout {
                 width: GuiState.compare_images.length * 135px;
@@ -514,19 +542,29 @@ export component ImageCompareOverlay inherits Rectangle {
                     HorizontalLayout {
                         height: 26px; spacing: 2px;
                         Button {
-                            text: "←"; height: parent.height; horizontal-stretch: 1;
+                            icon: @image-url("../icons/arrow-left.svg"); colorize-icon: true; height: parent.height; horizontal-stretch: 1;
+                            Tooltip {
+                                text: @markdown("\{Translations.tooltip_compare_set_left_text}");
+                            }
                             checked: idx == GuiState.compare_left_idx;
                             enabled: idx != GuiState.compare_right_idx;
                             clicked => { Callabler.compare_set_left(idx); }
                         }
                         Button {
                             width: 38px; height: parent.height;
-                            text: img.checked ? "✓" : "□";
+                            icon: img.checked ? @image-url("../icons/check.svg") : @image-url("../icons/square.svg");
+                            colorize-icon: true;
+                            Tooltip {
+                                text: @markdown("\{Translations.tooltip_compare_toggle_text}");
+                            }
                             checked: img.checked;
                             clicked => { Callabler.compare_toggle_checkbox(idx); }
                         }
                         Button {
-                            text: "→"; height: parent.height; horizontal-stretch: 1;
+                            icon: @image-url("../icons/arrow-right.svg"); colorize-icon: true; height: parent.height; horizontal-stretch: 1;
+                            Tooltip {
+                                text: @markdown("\{Translations.tooltip_compare_set_right_text}");
+                            }
                             checked: idx == GuiState.compare_right_idx;
                             enabled: idx != GuiState.compare_left_idx;
                             clicked => { Callabler.compare_set_right(idx); }

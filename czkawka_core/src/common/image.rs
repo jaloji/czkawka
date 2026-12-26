@@ -1,78 +1,27 @@
-use std::fmt::Debug;
-use std::panic;
-use std::path::Path;
+use std::{panic, path::Path};
 
-use fast_image_resize::{FilterType as FirFilterType, ResizeAlg, ResizeOptions as FirResizeOptions, Resizer};
-use image::{DynamicImage, ImageFormat, ImageReader};
-use little_exif::exif_tag::ExifTag;
-use little_exif::ifd::ExifTagGroup;
-use little_exif::metadata::Metadata;
+use imagia::{ColorType, Decode, Encode, Format, Image, Limits, ops::Filter};
 use log::{error, trace};
 
-use crate::common::consts::{HEIC_EXTENSIONS, IMAGE_RS_EXTENSIONS, RAW_IMAGE_EXTENSIONS};
-use crate::common::create_crash_message;
-use crate::flc;
+#[cfg(windows)]
+use crate::common::image_wic::{self, WicDecoderOrigin};
+use crate::{
+    common::{create_crash_message, image_extensions::IMAGE_EXTENSIONS},
+    flc,
+};
 
 const MAXIMUM_IMAGE_PIXELS: u32 = 2_000_000_000;
 const MAXIMUM_IMAGE_FILE_SIZE: u64 = 500 * 1024 * 1024;
-
-pub fn register_image_decoding_hooks() {
-    #[cfg(feature = "heif")]
-    libheif_rs::integration::image::register_all_decoding_hooks();
-    jxl_oxide::integration::register_image_decoding_hook();
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ImageType {
-    Normal,
-    Raw,
-}
-
-/// Decodes an image from raw bytes using the same pipeline as `get_dynamic_image_from_path`.
-/// No EXIF rotation is applied (no path available); call-sites that need rotation handle it separately.
-/// `format_hint` is used when the format cannot be guessed from content (TGA has no signature).
-pub(crate) fn get_dynamic_image_from_bytes(bytes: &[u8], image_type: ImageType, format_hint: Option<ImageFormat>) -> Result<DynamicImage, String> {
-    match image_type {
-        ImageType::Normal => {
-            let mut reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-            if reader.format().is_none()
-                && let Some(format) = format_hint
-            {
-                reader.set_format(format);
-            }
-            reader.decode().map_err(|e| e.to_string())
-        }
-        ImageType::Raw => get_raw_image_from_bytes(bytes),
-    }
-}
-
-fn decode_normal_image(path: &str, extension: &str) -> Result<DynamicImage, String> {
-    #[cfg(windows)]
-    let wic_origin = crate::common::image_wic::wic_decoder_origin(extension);
-    #[cfg(windows)]
-    if wic_origin == Some(crate::common::image_wic::WicDecoderOrigin::ThirdParty) {
-        match crate::common::image_wic::decode_with_wic(path, MAXIMUM_IMAGE_PIXELS) {
-            Ok(img) => return Ok(img),
-            Err(e) => trace!("third-party WIC decoder failed for \"{path}\", trying built-in decoders: {e}"),
-        }
-    }
-
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let builtin = get_dynamic_image_from_bytes(&bytes, ImageType::Normal, ImageFormat::from_extension(extension));
-
-    #[cfg(windows)]
-    if builtin.is_err() && wic_origin == Some(crate::common::image_wic::WicDecoderOrigin::Microsoft) {
-        return crate::common::image_wic::decode_with_wic(path, MAXIMUM_IMAGE_PIXELS);
-    }
-    builtin
-}
+const MAXIMUM_DECODED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const IMAGIA_ISSUES_URL: &str = "https://github.com/qarmin/imagia/issues";
 
 pub struct LoadedImage {
-    pub image: DynamicImage,
+    pub image: Image,
     pub original_width: u32,
     pub original_height: u32,
 }
-impl Debug for LoadedImage {
+
+impl std::fmt::Debug for LoadedImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoadedImage")
             .field("original_width", &self.original_width)
@@ -80,7 +29,7 @@ impl Debug for LoadedImage {
             .field(
                 "image",
                 &format!(
-                    "DynamicImage of type {:?} with dimensions {}x{}",
+                    "{:?} image {}x{}",
                     self.image.color(),
                     self.image.width(),
                     self.image.height()
@@ -90,218 +39,212 @@ impl Debug for LoadedImage {
     }
 }
 
-pub fn get_dynamic_image_from_path(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
-    let path_lower = Path::new(path).extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    let image_type = if RAW_IMAGE_EXTENSIONS.iter().any(|ext| path_lower.ends_with(ext)) {
-        ImageType::Raw
-    } else {
-        ImageType::Normal
-    };
+#[derive(Debug, Clone, Copy)]
+pub struct ImgResizeOptions {
+    pub max_width: u32,
+    pub max_height: u32,
+}
 
-    trace!("decoding file \"{path}\"");
+fn decode_limits() -> Limits {
+    Limits {
+        max_pixels: u64::from(MAXIMUM_IMAGE_PIXELS),
+        max_bytes: MAXIMUM_DECODED_BYTES,
+        ..Limits::default()
+    }
+}
 
+fn format_of(bytes: &[u8], path: &Path) -> Option<Format> {
+    Format::detect(bytes).or_else(|| Format::from_extension(path.extension()?.to_str()?))
+}
+
+fn check_file_size(path: &str) -> Result<(), String> {
     if let Ok(meta) = std::fs::metadata(path)
         && meta.len() > MAXIMUM_IMAGE_FILE_SIZE
     {
         let limit_mb = MAXIMUM_IMAGE_FILE_SIZE / 1024 / 1024;
         return Err(flc!("core_image_file_too_large", size = meta.len(), limit = limit_mb));
     }
+    Ok(())
+}
 
-    let res = panic::catch_unwind(|| {
-        let img = match image_type {
-            ImageType::Normal => decode_normal_image(path, &path_lower).map_err(|e| flc!("core_image_open_failed", path = path, reason = e))?,
-            ImageType::Raw => {
-                // rawler (not(feature = "libraw")) needs a path; libraw reads bytes internally.
-                // Both cases are handled inside get_raw_image.
-                get_raw_image(path).map_err(|e| flc!("core_image_open_failed", path = path, reason = e))?
-            }
-        };
+fn read_image_file(path: &str) -> Result<Vec<u8>, String> {
+    check_file_size(path)?;
+    imagia::read_file(path, MAXIMUM_IMAGE_FILE_SIZE).map_err(|e| e.to_string())
+}
 
-        if img.width() == 0 || img.height() == 0 {
-            return Err(flc!("core_image_zero_dimensions", path = path));
+fn decode_bytes(bytes: &[u8], path: &Path, strict: bool) -> Result<Image, String> {
+    let mut decode = Decode::new(bytes)
+        .limits(decode_limits())
+        .threads(1)
+        .orient(true)
+        .raw_preview(true)
+        .strict(strict);
+    if let Some(format) = format_of(bytes, path) {
+        decode = decode.format(format);
+    }
+    decode.run().map_err(|e| e.to_string())
+}
+
+fn check_image_size(image: &Image, path: &str) -> Result<(), String> {
+    if image.width() == 0 || image.height() == 0 {
+        return Err(flc!("core_image_zero_dimensions", path = path));
+    }
+    if u64::from(image.width()) * u64::from(image.height()) > u64::from(MAXIMUM_IMAGE_PIXELS) {
+        return Err(flc!(
+            "core_image_too_large",
+            width = image.width(),
+            height = image.height(),
+            max = MAXIMUM_IMAGE_PIXELS
+        ));
+    }
+    Ok(())
+}
+
+/// Images decoded by Windows codecs come out as stored, so the EXIF orientation is applied here.
+/// HEIF-like formats are left out: their codecs already return an upright picture.
+#[cfg(windows)]
+fn apply_exif_orientation(image: Image, path: &str) -> Image {
+    let Ok(bytes) = read_image_file(path) else {
+        return image;
+    };
+    if !matches!(
+        Format::detect(&bytes),
+        Some(Format::Jpeg | Format::Png | Format::Webp | Format::Tiff)
+    ) {
+        return image;
+    }
+    match imagia::read_exif(&bytes).ok().flatten().and_then(|e| e.orientation()) {
+        Some(orientation) if orientation != 1 => image.apply_exif_orientation(orientation),
+        _ => image,
+    }
+}
+
+#[cfg(windows)]
+fn load_image_with_wic(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    check_file_size(path)?;
+    let image = apply_exif_orientation(image_wic::decode_with_wic(path, MAXIMUM_IMAGE_PIXELS)?, path);
+    let (original_width, original_height) = (image.width(), image.height());
+    let image = match opts {
+        Some(opts) => image
+            .resize_to_fit(opts.max_width, opts.max_height, Filter::Bilinear)
+            .map_err(|e| e.to_string())?,
+        None => image,
+    };
+    Ok(LoadedImage {
+        image,
+        original_width,
+        original_height,
+    })
+}
+
+/// A complete third-party codec wins over a partial built-in decoder, Microsoft codecs are only a fallback.
+/// Camera RAW files always use the built-in decoder.
+#[cfg(windows)]
+fn load_image(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    let wic_origin = lowercase_extension(path).and_then(|extension| image_wic::wic_decoder_origin(&extension));
+    let is_raw = lowercase_extension(path).is_some_and(|e| Format::from_extension(&e) == Some(Format::Raw));
+    if wic_origin == Some(WicDecoderOrigin::ThirdParty) && !is_raw {
+        match load_image_with_wic(path, opts) {
+            Ok(loaded) => return Ok(loaded),
+            Err(e) => trace!("third-party WIC decoder failed for \"{path}\", trying built-in decoders: {e}"),
         }
-        if img.width() as u64 * img.height() as u64 > MAXIMUM_IMAGE_PIXELS as u64 {
-            return Err(flc!("core_image_too_large", width = img.width(), height = img.height(), max = MAXIMUM_IMAGE_PIXELS));
-        }
-
-        let original_width = img.width();
-        let original_height = img.height();
-
-        if let Some(opts) = opts {
-            Ok((resize_image(img, opts), original_width, original_height))
+    }
+    load_image_builtin(path, opts).or_else(|builtin_error| {
+        if wic_origin == Some(WicDecoderOrigin::Microsoft) {
+            load_image_with_wic(path, opts).map_err(|wic_error| format!("{builtin_error}; {wic_error}"))
         } else {
-            Ok((img, original_width, original_height))
+            Err(builtin_error)
         }
-    });
+    })
+}
 
-    if let Ok(res) = res {
-        match res {
-            Ok((img, w, h)) => {
-                let rotation = get_rotation_from_exif(path).unwrap_or({
-                    // TODO - library doesn't properly read some files
-                    // Also, even light problems, causes completely failing to read tags from file(e.g. invalid tag type)
-                    //warn!("Failed to read EXIF rotation from {path}: {e}");
-                    None
-                });
-                let img_rotated = match rotation {
-                    Some(ExifOrientation::Normal) | None => img,
-                    Some(ExifOrientation::MirrorHorizontal) => img.fliph(),
-                    Some(ExifOrientation::Rotate180) => img.rotate180(),
-                    Some(ExifOrientation::MirrorVertical) => img.flipv(),
-                    Some(ExifOrientation::MirrorHorizontalAndRotate270CW) => img.fliph().rotate270(),
-                    Some(ExifOrientation::Rotate90CW) => img.rotate90(),
-                    Some(ExifOrientation::MirrorHorizontalAndRotate90CW) => img.fliph().rotate90(),
-                    Some(ExifOrientation::Rotate270CW) => img.rotate270(),
-                };
+#[cfg(not(windows))]
+fn load_image(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    load_image_builtin(path, opts)
+}
 
-                Ok(LoadedImage {
-                    image: img_rotated,
-                    original_width: w,
-                    original_height: h,
-                })
-            }
-            Err(e) => Err(flc!("core_image_open_failed", path = path, reason = e)),
+fn load_image_builtin(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    if let Some(opts) = opts {
+        check_file_size(path)?;
+        let thumbnail = imagia::thumbnail_file(path, opts.max_width, opts.max_height).map_err(|e| e.to_string())?;
+        check_image_size(&thumbnail.image, path)?;
+        return Ok(LoadedImage {
+            image: thumbnail.image,
+            original_width: thumbnail.original_width,
+            original_height: thumbnail.original_height,
+        });
+    }
+
+    let bytes = read_image_file(path)?;
+    let image = decode_bytes(&bytes, Path::new(path), false)?;
+    check_image_size(&image, path)?;
+    Ok(LoadedImage {
+        original_width: image.width(),
+        original_height: image.height(),
+        image,
+    })
+}
+
+pub fn load_image_from_path(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage, String> {
+    trace!("decoding file \"{path}\"");
+
+    panic::catch_unwind(|| load_image(path, opts).map_err(|e| flc!("core_image_open_failed", path = path, reason = e)))
+        .unwrap_or_else(|_| {
+            let message = create_crash_message("imagia", path, IMAGIA_ISSUES_URL);
+            error!("{message}");
+            Err(message)
+        })
+}
+
+/// Fails on everything the decoders normally tolerate (cut data, bad checksums, trailing garbage).
+pub fn check_image_decodes_strictly(path: &str) -> Result<(), String> {
+    panic::catch_unwind(|| {
+        let bytes = read_image_file(path)?;
+        let image = decode_bytes(&bytes, Path::new(path), true)?;
+        if image.width() == 0 || image.height() == 0 {
+            return Err("Image has zero width or height".to_string());
         }
-    } else {
-        let message = create_crash_message("Image-rs or libraw-rs or jxl-oxide", path, "https://github.com/image-rs/image/issues");
-        error!("{message}");
-        Err(message)
-    }
+        Ok(())
+    })
+    .unwrap_or_else(|_| Err(create_crash_message("imagia", path, IMAGIA_ISSUES_URL)))
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct ImgResizeOptions {
-    pub max_width: u32,
-    pub max_height: u32,
-    pub filter: FirFilterType,
+pub fn encode_rgba_as_png(rgba: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    Image::from_u8(width, height, ColorType::Rgba, rgba)
+        .and_then(|image| image.encode(Encode::Png))
+        .map_err(|e| e.to_string())
 }
 
-pub fn resize_image_exact(img: &DynamicImage, width: u32, height: u32, filter: FirFilterType) -> DynamicImage {
-    let mut dst = DynamicImage::new(width, height, img.color());
-    let fir_opts = FirResizeOptions::new().resize_alg(ResizeAlg::Interpolation(filter));
-
-    match Resizer::new().resize(img, &mut dst, Some(&fir_opts)) {
-        Ok(()) => dst,
-        Err(_) => img.resize_exact(width, height, image::imageops::FilterType::Lanczos3),
-    }
+pub fn decode_png_as_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    let image = Decode::new(bytes)
+        .format(Format::Png)
+        .limits(decode_limits())
+        .threads(1)
+        .run()
+        .map_err(|e| e.to_string())?;
+    let (width, height) = (image.width(), image.height());
+    Ok((image.into_rgba8(), width, height))
 }
 
-fn resize_image(img: DynamicImage, opts: ImgResizeOptions) -> DynamicImage {
-    let orig_w = img.width();
-    let orig_h = img.height();
-
-    if orig_w <= opts.max_width && orig_h <= opts.max_height {
-        return img;
-    }
-
-    let scale = f32::min(opts.max_width as f32 / orig_w as f32, opts.max_height as f32 / orig_h as f32);
-    let new_w = ((orig_w as f32 * scale) as u32).max(1).min(img.width());
-    let new_h = ((orig_h as f32 * scale) as u32).max(1).min(img.height());
-
-    let mut dst = DynamicImage::new(new_w, new_h, img.color());
-    let fir_opts = FirResizeOptions::new().resize_alg(ResizeAlg::Interpolation(opts.filter));
-
-    match Resizer::new().resize(&img, &mut dst, Some(&fir_opts)) {
-        Ok(()) => dst,
-        Err(_) => {
-            // Fall back to the image-rs built-in resizer if fast_image_resize fails, quite unlikely
-            img.resize(new_w, new_h, image::imageops::FilterType::Lanczos3)
-        }
-    }
+pub fn resize_image_exact(image: &Image, width: u32, height: u32, filter: Filter) -> Image {
+    image.resize(width, height, filter).unwrap_or_else(|_| image.clone())
 }
 
-#[cfg(feature = "libraw")]
-pub(crate) fn get_raw_image_from_bytes(buf: &[u8]) -> Result<DynamicImage, String> {
-    let processor = libraw::Processor::new();
-    let processed = processor.process_8bit(buf).map_err(|e| format!("Error processing RAW image: {e}"))?;
-
-    let width = processed.width();
-    let height = processed.height();
-
-    let data = processed.to_vec();
-    let data_len = data.len();
-
-    let buffer = image::ImageBuffer::from_raw(width, height, data).ok_or(format!(
-        "Cannot create ImageBuffer from raw image with width: {width} and height: {height} and data length: {data_len}",
-    ))?;
-
-    Ok(DynamicImage::ImageRgb8(buffer))
-}
-
-#[cfg(not(feature = "libraw"))]
-pub(crate) fn get_raw_image_from_bytes(_bytes: &[u8]) -> Result<DynamicImage, String> {
-    Err("RAW decoding from bytes requires the libraw feature".to_string())
-}
-
-#[cfg(feature = "libraw")]
-pub(crate) fn get_raw_image<P: AsRef<Path>>(path: P) -> Result<DynamicImage, String> {
-    let buf = std::fs::read(path.as_ref()).map_err(|e| format!("Error reading image: {e}"))?;
-    get_raw_image_from_bytes(&buf)
-}
-
-#[cfg(not(feature = "libraw"))]
-pub(crate) fn get_raw_image<P: AsRef<Path> + std::fmt::Debug>(path: P) -> Result<DynamicImage, String> {
-    use rawler::decoders::RawDecodeParams;
-    use rawler::imgop::develop::RawDevelop;
-    use rawler::rawsource::RawSource;
-
-    let mut timer = crate::helpers::debug_timer::Timer::new("Rawler");
-
-    let raw_source = RawSource::new(path.as_ref()).map_err(|err| format!("Failed to create RawSource from path {}: {err}", path.as_ref().to_string_lossy()))?;
-
-    timer.checkpoint("Created RawSource");
-
-    let decoder = rawler::get_decoder(&raw_source).map_err(|e| e.to_string())?;
-
-    timer.checkpoint("Got decoder");
-
-    let params = RawDecodeParams::default();
-
-    if let Some(extracted_dynamic_image) = decoder.full_image(&raw_source, &params).ok().flatten() {
-        timer.checkpoint("Decoded full image");
-
-        trace!("{}", timer.report("Everything", false));
-
-        return Ok(extracted_dynamic_image);
-    }
-
-    let raw_image = decoder.raw_image(&raw_source, &params, false).map_err(|e| e.to_string())?;
-
-    timer.checkpoint("Decoded raw image");
-
-    let developer = RawDevelop::default();
-    let developed_image = developer.develop_intermediate(&raw_image).map_err(|e| e.to_string())?;
-
-    timer.checkpoint("Developed raw image");
-
-    let dynamic_image = developed_image.to_dynamic_image().ok_or("Failed to convert image to DynamicImage".to_string())?;
-
-    timer.checkpoint("Converted to DynamicImage");
-
-    trace!("{}", timer.report("Everything", false));
-
-    Ok(dynamic_image)
+fn lowercase_extension(path: &str) -> Option<String> {
+    Some(Path::new(path).extension()?.to_string_lossy().to_lowercase())
 }
 
 pub fn check_if_can_display_image(path: &str) -> bool {
-    let Some(extension) = Path::new(path).extension() else {
-        return false;
-    };
-    let extension_str = extension.to_string_lossy().to_lowercase();
-    #[cfg(feature = "heif")]
-    let allowed_extensions = &[IMAGE_RS_EXTENSIONS, RAW_IMAGE_EXTENSIONS, HEIC_EXTENSIONS].concat();
-
-    #[cfg(not(feature = "heif"))]
-    let allowed_extensions = &[IMAGE_RS_EXTENSIONS, RAW_IMAGE_EXTENSIONS].concat();
-
-    allowed_extensions.iter().any(|ext| &extension_str == ext) || can_decode_with_system_codec(&extension_str)
+    lowercase_extension(path).is_some_and(|extension| {
+        IMAGE_EXTENSIONS.contains(&extension.as_str()) || can_decode_with_system_codec(&extension)
+    })
 }
 
 /// Extensions of image codecs added to the system by third parties (Windows Imaging Component), sorted.
 /// Always empty on other platforms.
 pub(crate) fn installed_codec_extensions() -> Vec<&'static str> {
     #[cfg(windows)]
-    let mut extensions: Vec<&'static str> = crate::common::image_wic::third_party_extensions().collect();
+    let mut extensions: Vec<&'static str> = image_wic::third_party_extensions().collect();
     #[cfg(not(windows))]
     let mut extensions: Vec<&'static str> = Vec::new();
     extensions.sort_unstable();
@@ -312,65 +255,12 @@ pub(crate) fn installed_codec_extensions() -> Vec<&'static str> {
 /// lower-case extension. Always false on other platforms.
 fn can_decode_with_system_codec(extension: &str) -> bool {
     #[cfg(windows)]
-    return crate::common::image_wic::wic_decoder_origin(extension).is_some();
+    return image_wic::wic_decoder_origin(extension).is_some();
     #[cfg(not(windows))]
     {
         let _ = extension;
         false
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExifOrientation {
-    Normal,
-    MirrorHorizontal,
-    Rotate180,
-    MirrorVertical,
-    MirrorHorizontalAndRotate270CW,
-    Rotate90CW,
-    MirrorHorizontalAndRotate90CW,
-    Rotate270CW,
-}
-
-pub(crate) fn get_rotation_from_exif(path: &str) -> Result<Option<ExifOrientation>, std::io::Error> {
-    if let Some(extension) = Path::new(path).extension()
-        && HEIC_EXTENSIONS.contains(&extension.to_string_lossy().to_lowercase().as_str())
-    {
-        return Ok(None); // libheif already applies orientation
-    }
-
-    let res = panic::catch_unwind(|| {
-        let metadata = match Metadata::new_from_path(Path::new(path)) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => return Ok(None),
-            Err(e) if e.to_string().contains("No EXIF data") => return Ok(None),
-            Err(e) if e.to_string().contains("No metadata found") => return Ok(None),
-            Err(e) => return Err(e),
-        };
-
-        if let Some(ExifTag::Orientation(values)) = metadata.get_tag_by_hex(0x0112, Some(ExifTagGroup::GENERIC)).next()
-            && let Some(&value) = values.first()
-        {
-            return Ok(match value {
-                1 => Some(ExifOrientation::Normal),
-                2 => Some(ExifOrientation::MirrorHorizontal),
-                3 => Some(ExifOrientation::Rotate180),
-                4 => Some(ExifOrientation::MirrorVertical),
-                5 => Some(ExifOrientation::MirrorHorizontalAndRotate270CW),
-                6 => Some(ExifOrientation::Rotate90CW),
-                7 => Some(ExifOrientation::MirrorHorizontalAndRotate90CW),
-                8 => Some(ExifOrientation::Rotate270CW),
-                _ => None,
-            });
-        }
-        Ok(None)
-    });
-
-    res.unwrap_or_else(|_| {
-        let message = create_crash_message("little-exif", path, "https://github.com/TechnikTobi/little_exif");
-        error!("{message}");
-        Err(std::io::Error::other("Panic in get_rotation_from_exif"))
-    })
 }
 
 #[cfg(test)]
@@ -382,29 +272,63 @@ mod tests {
 
     #[test]
     fn test_image_loading_and_exif_rotation() {
-        let normal_img = get_dynamic_image_from_path(TEST_NORMAL_IMAGE, None).unwrap().image;
-        let rotated_img = get_dynamic_image_from_path(TEST_ROTATED_IMAGE, None).unwrap().image;
+        let normal = load_image_from_path(TEST_NORMAL_IMAGE, None).unwrap();
+        let rotated = load_image_from_path(TEST_ROTATED_IMAGE, None).unwrap();
+        assert!(normal.image.width() > 0 && normal.image.height() > 0);
+        assert!(rotated.image.width() > 0 && rotated.image.height() > 0);
 
-        assert!(normal_img.width() > 0 && normal_img.height() > 0);
-        assert!(rotated_img.width() > 0 && rotated_img.height() > 0);
-
-        let normal_exif = get_rotation_from_exif(TEST_NORMAL_IMAGE).ok();
-        let rotated_exif = get_rotation_from_exif(TEST_ROTATED_IMAGE).ok();
-
-        if let Some(normal_orientation) = normal_exif {
-            assert!(normal_orientation == Some(ExifOrientation::Normal) || normal_orientation.is_none());
+        let raw_rotated = imagia::decode(&std::fs::read(TEST_ROTATED_IMAGE).unwrap()).unwrap();
+        let orientation = imagia::read_exif(&std::fs::read(TEST_ROTATED_IMAGE).unwrap())
+            .unwrap()
+            .and_then(|exif| exif.orientation());
+        if matches!(orientation, Some(5..=8)) {
+            assert_eq!(rotated.image.width(), raw_rotated.height());
+            assert_eq!(rotated.image.height(), raw_rotated.width());
         }
+    }
 
-        if let Some(rotated_orientation) = rotated_exif
-            && rotated_orientation.is_some()
-        {
-            let raw_bytes = std::fs::read(TEST_ROTATED_IMAGE).unwrap();
-            let raw_rotated = get_dynamic_image_from_bytes(&raw_bytes, ImageType::Normal, None).unwrap();
-            if rotated_orientation == Some(ExifOrientation::Rotate90CW) || rotated_orientation == Some(ExifOrientation::Rotate270CW) {
-                assert_eq!(rotated_img.width(), raw_rotated.height());
-                assert_eq!(rotated_img.height(), raw_rotated.width());
-            }
-        }
+    #[test]
+    fn test_loading_with_resize_keeps_aspect_and_reports_original_size() {
+        let full = load_image_from_path(TEST_NORMAL_IMAGE, None).unwrap();
+        let small = load_image_from_path(
+            TEST_NORMAL_IMAGE,
+            Some(ImgResizeOptions {
+                max_width: 32,
+                max_height: 32,
+            }),
+        )
+        .unwrap();
+        assert!(small.image.width() <= 32 && small.image.height() <= 32);
+        assert_eq!(
+            (small.original_width, small.original_height),
+            (full.image.width(), full.image.height())
+        );
+    }
+
+    #[test]
+    fn test_resize_image_exact() {
+        let image = Image::from_u8(4, 4, ColorType::Rgb, vec![100; 4 * 4 * 3]).unwrap();
+        let resized = resize_image_exact(&image, 2, 3, Filter::Lanczos3);
+        assert_eq!((resized.width(), resized.height()), (2, 3));
+    }
+
+    #[test]
+    fn test_strict_check_accepts_valid_and_rejects_truncated_files() {
+        check_image_decodes_strictly(TEST_NORMAL_IMAGE).unwrap();
+
+        let mut bytes = std::fs::read(TEST_NORMAL_IMAGE).unwrap();
+        bytes.truncate(bytes.len() / 2);
+        let dir = tempfile::TempDir::new().unwrap();
+        let truncated = dir.path().join("truncated.jpg");
+        std::fs::write(&truncated, bytes).unwrap();
+        check_image_decodes_strictly(&truncated.to_string_lossy()).unwrap_err();
+    }
+
+    #[test]
+    fn test_png_round_trip_keeps_rgba_pixels() {
+        let rgba = vec![1, 2, 3, 255, 10, 20, 30, 128];
+        let png = encode_rgba_as_png(rgba.clone(), 2, 1).unwrap();
+        assert_eq!(decode_png_as_rgba(&png).unwrap(), (rgba, 2, 1));
     }
 
     #[test]
@@ -414,6 +338,7 @@ mod tests {
         assert!(check_if_can_display_image("test.webp"));
         assert!(check_if_can_display_image("test.jxl"));
         assert!(check_if_can_display_image("test.cr2"));
+        assert!(check_if_can_display_image("test.dng"));
         assert!(check_if_can_display_image("test.JPG"));
 
         assert!(!check_if_can_display_image("test.txt"));
@@ -422,21 +347,54 @@ mod tests {
     }
 
     #[test]
-    fn test_tga_decoding_uses_format_hint() {
-        // 2x1 uncompressed 24-bit TGA: TGA has no signature, so it can only be decoded with a format hint.
-        let tga: &[u8] = &[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0x20, 255, 0, 0, 0, 0, 255];
-        get_dynamic_image_from_bytes(tga, ImageType::Normal, None).unwrap_err();
+    fn test_loading_netpbm_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("tiny.ppm");
+        std::fs::write(&path, [b"P6\n2 1\n255\n".as_slice(), &[255, 0, 0, 0, 255, 0]].concat()).unwrap();
+        let loaded = load_image_from_path(path.to_str().unwrap(), None).unwrap();
+        assert_eq!((loaded.image.width(), loaded.image.height()), (2, 1));
+    }
 
-        let img = get_dynamic_image_from_bytes(tga, ImageType::Normal, Some(ImageFormat::Tga)).unwrap().to_rgb8();
-        assert_eq!(img.dimensions(), (2, 1));
-        assert_eq!(img.get_pixel(0, 0).0, [0, 0, 255]);
-        assert_eq!(img.get_pixel(1, 0).0, [255, 0, 0]);
+    #[test]
+    fn test_tga_without_signature_is_decoded_by_extension() {
+        // 2x1 uncompressed 24-bit TGA
+        let tga: &[u8] = &[
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0x20, 255, 0, 0, 0, 0, 255,
+        ];
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("tiny.tga");
+        std::fs::write(&path, tga).unwrap();
+        let image = load_image_from_path(path.to_str().unwrap(), None).unwrap().image;
+        assert_eq!((image.width(), image.height()), (2, 1));
+        assert_eq!(image.to_rgb8(), [0, 0, 255, 255, 0, 0]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_wic_loading_matches_builtin_size_and_orientation() {
+        let opts = Some(ImgResizeOptions {
+            max_width: 32,
+            max_height: 32,
+        });
+        for path in [TEST_NORMAL_IMAGE, TEST_ROTATED_IMAGE] {
+            for opts in [None, opts] {
+                let wic = load_image_with_wic(path, opts).unwrap();
+                let builtin = load_image_builtin(path, opts).unwrap();
+                assert_eq!(
+                    (wic.original_width, wic.original_height),
+                    (builtin.original_width, builtin.original_height)
+                );
+                assert_eq!(
+                    (wic.image.width(), wic.image.height()),
+                    (builtin.image.width(), builtin.image.height())
+                );
+            }
+        }
     }
 
     #[test]
     fn test_error_handling() {
-        get_dynamic_image_from_path("nonexistent.jpg", None).unwrap_err();
-        get_dynamic_image_from_bytes(b"not an image", ImageType::Normal, None).unwrap_err();
-        get_rotation_from_exif("nonexistent.jpg").unwrap_err();
+        load_image_from_path("nonexistent.jpg", None).unwrap_err();
+        check_image_decodes_strictly("nonexistent.jpg").unwrap_err();
     }
 }

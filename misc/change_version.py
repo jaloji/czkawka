@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CORE_MANIFEST = "czkawka_core/Cargo.toml"
-CRATES = ["czkawka_core", "czkawka_cli", "czkawka_gui", "krokiet", "cedinia"]
+CRATES = ["czkawka_core", "czkawka_cli", "krokiet", "cedinia"]
 METAINFOS = ["data/com.github.qarmin.czkawka.metainfo.xml", "data/io.github.qarmin.krokiet.metainfo.xml"]
 
 
@@ -46,16 +46,12 @@ def read_file(root: Path, path: str) -> str:
 def build_rules(old: str, new: str, iso_date: str) -> list[Rule]:
     esc = re.escape(old)
     rules = [
-        Rule("cedinia/android/app/build.gradle.kts", f'versionName = "{esc}"', f'versionName = "{new}"'),
-        Rule("cedinia/ui/screens/settings_screen.slint", f'"Cedinia {esc}"', f'"Cedinia {new}"'),
         Rule("krokiet/ui/main_window.slint", f'"Krokiet\\\\n{esc}"', f'"Krokiet\\\\n{new}"'),
         Rule("krokiet/ui/screens/about.slint", f'text: "{esc}";', f'text: "{new}";'),
-        Rule("czkawka_gui/ui/about_dialog.ui", f'name="version">{esc}<', f'name="version">{new}<'),
-        Rule("czkawka_gui/ui/main_window.ui", f"Czkawka {esc}<", f"Czkawka {new}<"),
         Rule("misc/cargo/PublishCore.sh", f'NUMBER="{esc}"', f'NUMBER="{new}"'),
         Rule("misc/cargo/PublishOther.sh", f'NUMBER="{esc}"', f'NUMBER="{new}"'),
-        Rule(".github/ISSUE_TEMPLATE/bug_report.md", f"version: {esc},", f"version: {new},"),
-        Rule(".github/ISSUE_TEMPLATE/bug_report.md", f"e.g. {esc} cli/gui", f"e.g. {new} cli/gui"),
+        Rule(".github/ISSUE_TEMPLATE/BUG_REPORT.md", f"version: {esc},", f"version: {new},"),
+        Rule(".github/ISSUE_TEMPLATE/BUG_REPORT.md", f"e.g. {esc} cli/gui", f"e.g. {new} cli/gui"),
     ]
     old_major_minor = ".".join(old.split(".")[:2])
     new_major_minor = ".".join(new.split(".")[:2])
@@ -117,10 +113,9 @@ def main() -> None:
 
     print(format_green(f"Changed version {old_version} -> {new_version} ({iso_date}) in {len(contents)} files"))
     print(format_yellow("Remaining manual steps:"))
-    print(format_yellow("  - add the Changelog.md entry with the release date"))
+    print(format_yellow("  - add the CHANGELOG.md entry with the release date"))
     print(format_yellow("  - update the release article links in README.md"))
     print(format_yellow("  - regenerate cedinia/THIRD_PARTY_LICENSES.txt with `just gen_cedinia_licenses`"))
-    print(format_yellow("  - bump `versionCode` in cedinia/android/app/build.gradle.kts before a Play Store upload"))
 
 
 main()
